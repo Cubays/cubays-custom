@@ -1,6 +1,7 @@
-// Custom mod 0.1.0: embeds Cubase's colour picker, hex input, OK / Cancel, and
-// (for user-added palette slots >= 128) undoable Delete / Replace into Cubase's
-// four colour popups via the core gen-4 skin-extension and Edit History APIs.
+// Custom mod 0.1.1: embeds Cubase's colour picker, hex input, OK / Cancel, and
+// an always-shown Delete / Replace row (enabled for white-framed user-added
+// palette slots >= 128, disabled otherwise) into Cubase's four colour popups
+// via the core gen-4 skin-extension and Edit History APIs.
 // Hook-free (hot-reloadable). UI thread only.
 
 #include <windows.h>
@@ -29,6 +30,8 @@ HMODULE g_self = nullptr;
 int g_extHandle = 0;
 int g_pickerViewHandle = 0;
 int g_buttonsViewHandle = 0;
+int g_buttonsInitViewHandle = 0;
+int g_buildingPopupId = 0;
 
 // Timer window for model -> hex polling (only active while >= 1 popup is open).
 constexpr wchar_t kMsgWndClass[] = L"CubaysCustomPollWnd";
@@ -113,6 +116,7 @@ struct Syms {
     void* vtUPanel = nullptr;
     void* vtUPopupWindow = nullptr;
     void* vtColorSetPrefCtrl = nullptr;
+    void* vtBindingValue = nullptr;
 };
 
 Syms g_sym;
@@ -492,6 +496,24 @@ int32_t ctnGetIntByTag(void* ctn, int32_t tag)
     return ivGetInt(val);
 }
 
+// Disables/enables a Binding::Value via Cubase's own IValue::setActive (vslot 13, +0x68 on Value+0x10).
+// Toggles bit 9 (0x200) of Value+0x20 and broadcasts changed(1), which drives UControl::update ->
+// AppUIControl::setEnabled(bool) so bound <push-button> views paint and behave as native disabled buttons.
+bool setValueActive(void* val, bool active)
+{
+    if (!val || !g_sym.vtBindingValue || safeVtable(val) != g_sym.vtBindingValue) return false;
+    void* iface = static_cast<char*>(val) + 0x10; // IValue subobject
+    return sehCallV(vslotFn(iface, 13), iface, static_cast<uint8_t>(active ? 1 : 0));
+}
+
+bool setRowButtonEnabled(void* nativeCtn, int32_t tag, bool enabled)
+{
+    if (!nativeCtn || !g_sym.ctnValueByTag) return false;
+    void* val = nullptr;
+    if (!sehCallR(val, reinterpret_cast<void*>(g_sym.ctnValueByTag), nativeCtn, tag) || !val) return false;
+    return setValueActive(val, enabled);
+}
+
 // ---------------------------------------------------------------- Four-entry recognition, palette, start colour, apply
 EntryKind classifyController(void* ctrl)
 {
@@ -667,7 +689,7 @@ void resolveEntryStart(EntryKind kind, void* ctrl, void* pal, uint32_t& outArgb,
 
     if (kind == EntryKind::Apply) {
         // Entry 1 (Colorize) never draws Cubase's white selection frame on any swatch,
-        // so outTargetSlot stays -1 and the Delete / Replace row is never shown.
+        // so outTargetSlot stays -1 and the Delete / Replace buttons stay disabled.
         resolveEntry1Start(ctrl, pal, outArgb);
         return;
     }
@@ -1044,6 +1066,7 @@ struct Popup {
     bool                    canEditSlot = false;
     custom::picker::Instance picker{};
     CuController            row = nullptr;
+    void*                   rowNativeCtn = nullptr;
     void*                   rowView = nullptr;
     custom::logic::PickerEditState edit{};
 };
@@ -1145,15 +1168,6 @@ void rowCreated(void*, CuController c)
     H->valueAdd(c, kTagReplace, "replace");
 }
 
-int rowCheckCondition(void* user, CuController, const char* name)
-{
-    if (!name || std::strcmp(name, "canEditSlot") != 0) return -1;
-    const int id = static_cast<int>(reinterpret_cast<intptr_t>(user));
-    auto it = g_popups.find(id);
-    if (it == g_popups.end()) return 0;
-    return it->second.canEditSlot ? 1 : 0;
-}
-
 void rowDestroyed(void* user, CuController)
 {
     const int id = static_cast<int>(reinterpret_cast<intptr_t>(user));
@@ -1217,11 +1231,13 @@ void rowValueChanged(void* user, CuController c, int tag)
         return;
     }
 
+    if (g_syncing) return;
     if (!H->valueGetBool(c, tag)) return; // act once on press
 
     if (tag == kTagOk) {
         applyOkForPopup(p);
     } else if (tag == kTagReplace) {
+        if (!p.canEditSlot) return;
         uint32_t tag8 = 0;
         int hsv[3]{};
         const bool modelOk = p.picker.model && custom::picker::readState(p.picker.model, tag8, hsv);
@@ -1231,6 +1247,7 @@ void rowValueChanged(void* user, CuController c, int tag)
             replacePaletteSlotUndoable(pal, p.targetSlot, argb);
         }
     } else if (tag == kTagDelete) {
+        if (!p.canEditSlot) return;
         void* pal = paletteOfController(p.ctrl);
         deletePaletteSlotUndoable(p.entry, p.ctrl, pal, p.targetSlot);
     }
@@ -1266,15 +1283,14 @@ void registerZhButtonsTemplate()
            "\t\t\t\t\t<push-button name=\"cancel\" title=\"";
     xml += kCancel;
     xml += "\"/>\n\t\t\t\t</locale>\n\t\t\t</container>\n"
-           "\t\t\t<variant condition=\"canEditSlot\">\n"
-           "\t\t\t\t<container>\n\t\t\t\t\t<flow-layout preset=\"row\"/>\n"
-           "\t\t\t\t\t<locale unit-size=\"5,1\">\n"
-           "\t\t\t\t\t\t<push-button name=\"delete\" title=\"";
+           "\t\t\t<container>\n\t\t\t\t<flow-layout preset=\"row\"/>\n"
+           "\t\t\t\t<locale unit-size=\"5,1\">\n"
+           "\t\t\t\t\t<push-button name=\"delete\" title=\"";
     xml += kDelete;
-    xml += "\"/>\n\t\t\t\t\t\t<push-button name=\"replace\" title=\"";
+    xml += "\"/>\n\t\t\t\t\t<push-button name=\"replace\" title=\"";
     xml += kReplace;
-    xml += "\"/>\n\t\t\t\t\t</locale>\n\t\t\t\t</container>\n"
-           "\t\t\t</variant>\n"
+    xml += "\"/>\n\t\t\t\t</locale>\n\t\t\t</container>\n"
+           "\t\t\t<view name=\"custom.ButtonsInit\"/>\n"
            "\t\t</locale>\n\t</container>\n</template>\n</skin>\n";
 
     if (H->skinAddXml(xml.c_str()) != 0) {
@@ -1289,6 +1305,19 @@ const char* selectButtonsTemplate()
 }
 
 // ---------------------------------------------------------------- Named view factories
+// Captures the native UValueContainer* of the buttons CuController while its template is built,
+// then declines so skinext omits the node without inserting a child view or flow-layout gap.
+CuView buttonsInitViewFactory(void*, const CuSkinViewSite* site)
+{
+    if (g_buildingPopupId != 0 && site && site->controller) {
+        auto it = g_popups.find(g_buildingPopupId);
+        if (it != g_popups.end()) {
+            it->second.rowNativeCtn = static_cast<char*>(site->controller) - 0x10;
+        }
+    }
+    return nullptr;
+}
+
 CuView buttonsViewFactory(void*, const CuSkinViewSite* site)
 {
     if (!site || !site->controller) return nullptr;
@@ -1304,14 +1333,16 @@ CuView buttonsViewFactory(void*, const CuSkinViewSite* site)
     cls.user = reinterpret_cast<void*>(static_cast<intptr_t>(popupId));
     cls.created = &rowCreated;
     cls.onValue = &rowValueChanged;
-    cls.checkCondition = &rowCheckCondition;
     cls.destroyed = &rowDestroyed;
 
     CuController c = H->controllerCreate(H, &cls);
     if (!c) return nullptr;
 
+    const int prevBuilding = g_buildingPopupId;
+    g_buildingPopupId = popupId;
     const char* tmpl = selectButtonsTemplate();
     CuView view = H->skinCreateView(tmpl, c);
+    g_buildingPopupId = prevBuilding;
     if (!view) {
         H->controllerRelease(c);
         return nullptr;
@@ -1333,6 +1364,18 @@ CuView buttonsViewFactory(void*, const CuSkinViewSite* site)
     auto afterIt = g_popups.find(popupId);
     if (afterIt == g_popups.end() || !afterIt->second.alive) return view;
     Popup& p = afterIt->second;
+    void* nativeCtn = p.rowNativeCtn;
+    p.rowNativeCtn = nullptr;
+    if (!p.canEditSlot) {
+        g_syncing = true;
+        const bool dOk = setRowButtonEnabled(nativeCtn, kTagDelete, false);
+        const bool rOk = setRowButtonEnabled(nativeCtn, kTagReplace, false);
+        g_syncing = false;
+        if (!dOk || !rOk) {
+            H->log(H, CU_LOG_WARN, "custom: popup #%d could not disable Delete/Replace buttons (%d, %d)",
+                   popupId, dOk ? 1 : 0, rOk ? 1 : 0);
+        }
+    }
     if (p.picker.model) {
         uint32_t tag8 = 0;
         int hsv[3]{};
@@ -1362,7 +1405,7 @@ CuView pickerViewFactory(void*, const CuSkinViewSite* site)
     resolveEntryStart(entry, ctrl, pal, startArgb, targetSlot);
 
     const bool entryHasWhiteFrame = (entry != EntryKind::Apply);
-    const bool canEdit = custom::logic::canShowEditRowForEntry(
+    const bool canEdit = custom::logic::canEnableEditRowForEntry(
         entryHasWhiteFrame, targetSlot, palCount(pal), g_editSlotReady);
 
     custom::picker::Instance inst{};
@@ -1383,7 +1426,7 @@ CuView pickerViewFactory(void*, const CuSkinViewSite* site)
     g_popups[id] = p;
     g_byVc[inst.vc] = id;
 
-    const char* contentTmpl = canEdit ? "custom.PickerContentEdit" : "custom.PickerContent";
+    const char* contentTmpl = "custom.PickerContent";
     if (!custom::picker::createView(g_popups[id].picker, contentTmpl)) {
         g_byVc.erase(inst.vc);
         g_popups.erase(id);
@@ -1485,6 +1528,7 @@ bool resolveCoreSymbols(std::string& missing)
     g_sym.vtTrackListColl = reqVt(".?AVPTrackListCollection@Steinberg@@");
     g_sym.vtUPanel        = reqVt(".?AVUPanel@Steinberg@@");
     g_sym.vtUPopupWindow  = reqVt(".?AVUPopupWindow@Steinberg@@");
+    g_sym.vtBindingValue  = reqVt(".?AVValue@Binding@Steinberg@@");
 
     // Optional verified track-selection helper (fallback uses core trackList/trackInfo for start colour).
     g_sym.collectSelected = reinterpret_cast<CollectSelectedFn>(H->resolve("Tracks::collectSelected"));
@@ -1493,7 +1537,7 @@ bool resolveCoreSymbols(std::string& missing)
     g_sym.gPrefMgr           = reinterpret_cast<void**>(H->resolve("Preferences::gManager"));
     g_sym.vtColorSetPrefCtrl = H->vtable(".?AVColorSetPreferenceController@ColorSetPreference@Project@Steinberg@@", 0);
 
-    // Optional T3b symbols (missing -> Delete / Replace row stays hidden; T3 stays active).
+    // Optional T3b symbols (missing -> Delete / Replace buttons stay disabled; T3 stays active).
     g_sym.palRemoveAt    = reinterpret_cast<RemoveAtFn>(H->resolve("UColorSet::removeAt"));
     g_sym.palSetColor    = reinterpret_cast<SetColorFn>(H->resolve("UColorSet::setColor"));
     g_sym.palSetName     = reinterpret_cast<SetNameFn>(H->resolve("UColorSet::setName"));
@@ -1525,10 +1569,15 @@ void cleanupRegistrations()
         if (g_buttonsViewHandle > 0 && CU_HOST_HAS_FN(H, skinViewUnregister)) {
             H->skinViewUnregister(H, g_buttonsViewHandle);
         }
+        if (g_buttonsInitViewHandle > 0 && CU_HOST_HAS_FN(H, skinViewUnregister)) {
+            H->skinViewUnregister(H, g_buttonsInitViewHandle);
+        }
     }
     g_extHandle = 0;
     g_pickerViewHandle = 0;
     g_buttonsViewHandle = 0;
+    g_buttonsInitViewHandle = 0;
+    g_buildingPopupId = 0;
 }
 
 } // namespace
@@ -1571,7 +1620,7 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
     }
 
     if (!g_editSlotReady) {
-        H->log(H, CU_LOG_WARN, "custom: Delete / Replace row unavailable (Edit History or remap symbols missing)");
+        H->log(H, CU_LOG_WARN, "custom: Delete / Replace buttons disabled (Edit History or remap symbols missing)");
     }
     if (!CU_HOST_HAS_FN(host, colorSetPageRefresh)) {
         H->log(H, CU_LOG_WARN, "custom: colorSetPageRefresh unavailable - palette reuse works, appending disabled");
@@ -1587,11 +1636,12 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
 
     // Registered named views must not share a name with any <template name="..."> in skin XML
     // (Cubase resolves templates before registered ViewFactories).
-    g_pickerViewHandle  = H->skinViewRegister(H, "custom.Picker", &pickerViewFactory, nullptr);
-    g_buttonsViewHandle = H->skinViewRegister(H, "custom.PickerButtonsHost", &buttonsViewFactory, nullptr);
-    if (g_pickerViewHandle <= 0 || g_buttonsViewHandle <= 0) {
-        H->log(H, CU_LOG_WARN, "custom: inactive - skinViewRegister failed (%d, %d)",
-               g_pickerViewHandle, g_buttonsViewHandle);
+    g_pickerViewHandle      = H->skinViewRegister(H, "custom.Picker", &pickerViewFactory, nullptr);
+    g_buttonsViewHandle     = H->skinViewRegister(H, "custom.PickerButtonsHost", &buttonsViewFactory, nullptr);
+    g_buttonsInitViewHandle = H->skinViewRegister(H, "custom.ButtonsInit", &buttonsInitViewFactory, nullptr);
+    if (g_pickerViewHandle <= 0 || g_buttonsViewHandle <= 0 || g_buttonsInitViewHandle <= 0) {
+        H->log(H, CU_LOG_WARN, "custom: inactive - skinViewRegister failed (%d, %d, %d)",
+               g_pickerViewHandle, g_buttonsViewHandle, g_buttonsInitViewHandle);
         cleanupRegistrations();
         if (g_msgHwnd) { DestroyWindow(g_msgHwnd); g_msgHwnd = nullptr; }
         UnregisterClassW(kMsgWndClass, g_self);
@@ -1606,9 +1656,10 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
     ext.templateName = "ColorSelectorPopupPanel";
     ext.anchor       = "<container>";
     ext.where        = CU_SKIN_WRAP_ROW;
-    // Fixed 547 px height accommodates both 2-row (516 px) and 3-row (547 px) buttons in a single named view
-    // without enlarging the swatch-grid popup (~701 px tall) or invoking resolveEntryStart twice per open.
-    ext.xml          = "<view name=\"custom.Picker\" size=\"0,0,253,547\"/>";
+    // Fixed 253 x 547 DIPs (two 5 u columns = 250 DIPs + 3 DIP flow-layout row gap; 3-row buttons)
+    // with resizable="none" matches 0.1.0's right-column width (662/663 px at 125% DPI) while
+    // holding the 3-row popup height across 128/129-slot palettes.
+    ext.xml          = "<view name=\"custom.Picker\" size=\"0,0,253,547\" resizable=\"none\"/>";
     g_extHandle = H->skinTemplateExtend(H, &ext);
     if (g_extHandle <= 0) {
         H->log(H, CU_LOG_WARN, "custom: inactive - skinTemplateExtend(ColorSelectorPopupPanel) failed (%d)",
@@ -1620,7 +1671,7 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
         return 1;
     }
 
-    H->log(H, CU_LOG_INFO, "custom 0.1.0 ready (editSlot=%d)", g_editSlotReady ? 1 : 0);
+    H->log(H, CU_LOG_INFO, "custom 0.1.1 ready (editSlot=%d)", g_editSlotReady ? 1 : 0);
     return 0;
 }
 

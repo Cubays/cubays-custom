@@ -38,51 +38,7 @@
 						</container>
 					</locale>
 				</container>
-				<view name="custom.PickerButtonsHost" size="0,0,253,55"/>
-			</locale>
-		</container>
-	</template>
-
-	<template name="custom.PickerContentEdit">
-		<container>
-			<flow-layout preset="column"/>
-			<locale unit-size="10,1">
-				<controller-view name="color-hue" unit-size="10,1.5"/>
-				<controller-view name="color-sat-val" unit-size="10,10"/>
-				<locale unit-size="5,1.5">
-					<container>
-						<flow-layout preset="row"/>
-						<color-display name="was"/>
-						<color-display name="now"/>
-					</container>
-				</locale>
-				<locale title-display-text-just="hcenter|top">
-					<container>
-						<flow-layout preset="row"/>
-						<locale unit-size="4,1">
-							<text-label title="Current Color"/>
-							<text-label title="New Color"/>
-						</locale>
-					</container>
-				</locale>
-				<container>
-					<flow-layout preset="subpage"/>
-					<locale unit-size="4,1" value-display-unit-range="2.5" value-display-text-just="right">
-						<container>
-							<flow-layout preset="column"/>
-							<value-box name="hue" title="H :"/>
-							<value-box name="sat" title="S :"/>
-							<value-box name="val" title="V :"/>
-						</container>
-						<container>
-							<flow-layout preset="column"/>
-							<text-display name="red" title="R :"/>
-							<text-display name="green" title="G :"/>
-							<text-display name="blue" title="B :"/>
-						</container>
-					</locale>
-				</container>
-				<view name="custom.PickerButtonsHost" size="0,0,253,86"/>
+				<view name="custom.PickerButtonsHost" size="0,0,253,86" resizable="none"/>
 			</locale>
 		</container>
 	</template>
@@ -101,15 +57,14 @@
 						<push-button name="cancel" title="Cancel"/>
 					</locale>
 				</container>
-				<variant condition="canEditSlot">
-					<container>
-						<flow-layout preset="row"/>
-						<locale unit-size="5,1">
-							<push-button name="delete" title="Delete"/>
-							<push-button name="replace" title="Replace"/>
-						</locale>
-					</container>
-				</variant>
+				<container>
+					<flow-layout preset="row"/>
+					<locale unit-size="5,1">
+						<push-button name="delete" title="Delete"/>
+						<push-button name="replace" title="Replace"/>
+					</locale>
+				</container>
+				<view name="custom.ButtonsInit"/>
 			</locale>
 		</container>
 	</template>

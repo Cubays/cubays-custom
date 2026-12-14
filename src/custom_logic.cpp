@@ -116,7 +116,7 @@ bool canEditPaletteSlot(int32_t targetSlot, int32_t paletteCount, bool undoAndRe
     return undoAndRemapReady && targetSlot >= kPresetSlotCount && targetSlot < paletteCount;
 }
 
-bool canShowEditRowForEntry(bool entryHasWhiteFrame, int32_t targetSlot, int32_t paletteCount, bool undoAndRemapReady)
+bool canEnableEditRowForEntry(bool entryHasWhiteFrame, int32_t targetSlot, int32_t paletteCount, bool undoAndRemapReady)
 {
     return entryHasWhiteFrame && canEditPaletteSlot(targetSlot, paletteCount, undoAndRemapReady);
 }

@@ -10,14 +10,14 @@ Custom extends Cubase's colour popups across four entry points — **Project > C
 
 - **Two-way sync:** dragging the hue bar, SV square, or editing H/S/V updates the **Hex** field; typing a valid `#RRGGBB` or `RRGGBB` updates the picker and its **New Color** swatch at once.
 - **Exact palette slots:** pressing **OK** (or **Enter** in the **Hex** field) after editing reuses an existing project palette slot matching that ARGB (or `#RRGGBB` name), or appends a new uppercase `#RRGGBB` slot and applies it through Cubase's own colour command. Pressing **OK** without editing acts as **Cancel** (no change, no Edit History entry).
-- **Delete / Replace custom slots:** in popups where Cubase highlights the current slot with a white frame (**track colour**, **event colour**, and **Add Track** — not **Project > Colorize**, which highlights no swatch), a **Delete / Replace** row appears below **OK / Cancel** whenever that white-framed slot was added after the 128 presets. **Replace** updates that slot in place so every track and event using it follows; **Delete** removes the slot, resets its users to default, and shifts later slot indices. Both record into Cubase's Project Edit History (`Ctrl+Z` / `Ctrl+Shift+Z`).
+- **Delete / Replace custom slots:** a **Delete / Replace** row is always shown below **OK / Cancel** so popup height stays consistent. Both buttons are enabled only when Cubase highlights a white-framed slot added after the 128 presets (**track colour**, **event colour**, and **Add Track**), and disabled (greyed out) on preset slots, uncoloured targets, and **Project > Colorize** (which draws no white frame). **Replace** updates that slot in place so every track and event using it follows; **Delete** removes the slot, resets its users to default, and shifts later slot indices. Both record into Cubase's Project Edit History (`Ctrl+Z` / `Ctrl+Shift+Z`).
 - **Native data:** colours are stored in Cubase's project colour set (`.cpr`), so projects keep the same colours with the mod disabled or opened without Cubays.
 
 ## Install
 
 Requirements: **Cubase 16.0.5** (licensed copy; Cubays and Custom are not affiliated with Steinberg) and **Cubays 0.16.0** or later.
 
-1. Open Cubase **Settings > Mods** (or the Lower Zone **Mods** tab) and click **Install .zip**, then pick `custom-0.1.0.zip`.
+1. Open Cubase **Settings > Mods** (or the Lower Zone **Mods** tab) and click **Install .zip**, then pick `custom-0.1.1.zip`.
 2. Or unpack the `custom` folder into `%APPDATA%\Cubays\mods\custom\`.
 
 Custom installs no inline hooks, so enabling, disabling, or updating it hot-reloads without restarting Cubase.
@@ -59,6 +59,6 @@ cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
 ```
 
-The staged mod folder (`mod.json`, `custom.dll`) and `custom-0.1.0.zip` come out in `dist\`. To install, copy
+The staged mod folder (`mod.json`, `custom.dll`) and `custom-0.1.1.zip` come out in `dist\`. To install, copy
 `dist\custom` to `%APPDATA%\Cubays\mods\custom`, or use Cubays' "Install .zip". The mod is built against the Cubays mod
 SDK in `sdk/` (MIT); `sdk/CUBAYS_VERSION` names the Cubays version that copy came from. The guide for mod authors is `sdk/docs/MODS.md`.

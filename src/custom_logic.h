@@ -79,13 +79,14 @@ size_t copyUtf16Truncated(std::u16string_view src, char16_t* dst, size_t cap);
 bool slotMatchesExpected(uint32_t currentArgb, std::u16string_view currentName,
                          uint32_t expectedArgb, std::u16string_view expectedName);
 
-// Returns true iff the Delete / Replace row should be shown for the popup's current target slot.
-// Only shown for slots added after the 128 presets (>= 128, within palette bounds) when undo + remap are available.
+// Returns true iff the Delete / Replace buttons may be enabled for the popup's current target slot.
+// Only enabled for slots added after the 128 presets (>= 128, within palette bounds) when undo + remap are available.
 bool canEditPaletteSlot(int32_t targetSlot, int32_t paletteCount, bool undoAndRemapReady);
 
-// Delete / Replace act only on the white-framed swatch. Entry 1 (Colorize) never draws a white frame
-// on any swatch, so entryHasWhiteFrame is false for Entry 1 and the row is never shown there.
-bool canShowEditRowForEntry(bool entryHasWhiteFrame, int32_t targetSlot, int32_t paletteCount, bool undoAndRemapReady);
+// The Delete / Replace row is always present below OK / Cancel, and its buttons are enabled only when
+// the white-framed swatch is a user-added slot (>= 128). Entry 1 (Colorize) never draws a white frame
+// on any swatch, so entryHasWhiteFrame is false for Entry 1 and both buttons stay disabled there.
+bool canEnableEditRowForEntry(bool entryHasWhiteFrame, int32_t targetSlot, int32_t paletteCount, bool undoAndRemapReady);
 
 // Computes the remapped colour index for a track/event when palette slot `deletedSlot` is removed:
 //   oldIdx == deletedSlot -> -1 (default colour)

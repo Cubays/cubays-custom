@@ -242,7 +242,7 @@ void testDeleteReplaceHelpers()
 {
     using namespace custom::logic;
 
-    // Decision 6 visibility: hidden for -1 and 0..127; shown for >= 128 within bounds when undo/remap ready.
+    // Decision 6 enabled-state: disabled for -1 and 0..127; enabled for >= 128 within bounds when undo/remap ready.
     CHECK(!canEditPaletteSlot(-1, 130, true));
     CHECK(!canEditPaletteSlot(0, 130, true));
     CHECK(!canEditPaletteSlot(127, 130, true));
@@ -252,12 +252,20 @@ void testDeleteReplaceHelpers()
     CHECK(!canEditPaletteSlot(130, 130, true));   // out of bounds
     CHECK(!canEditPaletteSlot(128, 130, false));  // undo/remap unavailable -> fail closed
 
-    // Entry white-frame gate: Entry 1 (Colorize) draws no white frame -> never shows Delete / Replace.
-    CHECK(!canShowEditRowForEntry(false, 128, 129, true));
-    CHECK(!canShowEditRowForEntry(false, 129, 135, true));
-    CHECK(canShowEditRowForEntry(true, 128, 129, true));
-    CHECK(!canShowEditRowForEntry(true, 127, 130, true));
-    CHECK(!canShowEditRowForEntry(true, 128, 129, false));
+    // Entry white-frame gate: Entry 1 (Colorize) draws no white frame -> Delete / Replace always disabled.
+    CHECK(!canEnableEditRowForEntry(false, -1, 130, true));
+    CHECK(!canEnableEditRowForEntry(false, 0, 130, true));
+    CHECK(!canEnableEditRowForEntry(false, 127, 130, true));
+    CHECK(!canEnableEditRowForEntry(false, 128, 129, true));
+    CHECK(!canEnableEditRowForEntry(false, 129, 135, true));
+    // Entries 2-4 (white-framed slot): disabled on uncoloured (-1) and preset slots (< 128), enabled on user slots (>= 128).
+    CHECK(!canEnableEditRowForEntry(true, -1, 130, true));
+    CHECK(!canEnableEditRowForEntry(true, 0, 130, true));
+    CHECK(!canEnableEditRowForEntry(true, 127, 130, true));
+    CHECK(canEnableEditRowForEntry(true, 128, 129, true));
+    CHECK(canEnableEditRowForEntry(true, 129, 135, true));
+    CHECK(!canEnableEditRowForEntry(true, 128, 128, true));   // out of bounds
+    CHECK(!canEnableEditRowForEntry(true, 128, 129, false));  // undo/remap unavailable
 
     // Delete remap: delIdx -> -1, k > delIdx -> k - 1, k < delIdx -> k, negative -> unchanged.
     CHECK(remapIndexAfterDelete(-1, 128) == -1);

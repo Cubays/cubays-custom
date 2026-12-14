@@ -8,10 +8,6 @@ For what is already shipped, see [CHANGELOG](CHANGELOG.md).
 
 ## Next
 
-- **Delete / Replace row always visible**: in `0.1.1`, the **Delete / Replace** row is shown in every colour popup Custom extends, with both buttons greyed out (Cubase's disabled look) when they cannot be used, such as for preset slots or in **Project > Colorize**, instead of the row appearing and disappearing.
-
-## Planned
-
 - **Live colour preview**: in `0.2.0`, tracks and events show the colour while you drag the picker, and return to their old colour if you cancel. The **Add Track** popup keeps the **New Color** swatch as its preview.
 
 ## Later / ideas
