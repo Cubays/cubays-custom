@@ -211,6 +211,19 @@ bool sehUiSetTagInt(void* container, int tag, int32_t v)
     }
 }
 
+bool sehUiSetTagActive(void* container, int tag, bool active)
+{
+    __try {
+        void* val = g_sym.valueByTag(container, tag);
+        if (!val) return false;
+        void* iv = static_cast<char*>(val) + 0x10;
+        reinterpret_cast<void(__fastcall*)(void*, uint8_t)>(vtblOf(iv)[13])(iv, active ? 1 : 0);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool sehRgbToHsv(const uint64_t* gtkColor, int* h, int* s, int* v)
 {
     __try {
@@ -321,7 +334,8 @@ bool readState(void* model, uint32_t& outTag8, int outHsv[3])
     return true;
 }
 
-bool writeExactArgb(void* vc, void* model, uint32_t argb, uint32_t& outTag8)
+bool writeModelColor(void* vc, void* model, uint32_t argb, bool updateWas,
+                     uint32_t& outTag8, int outHsv[3])
 {
     if (!vc || !model || !g_sym.valueByTag || !g_sym.rgbToHsv) return false;
     if (safeVtable(vc) != g_sym.vtViewController) return false;
@@ -336,23 +350,45 @@ bool writeExactArgb(void* vc, void* model, uint32_t argb, uint32_t& outTag8)
     sehReadPtr(static_cast<const char*>(vc) + 0x40, &savedWin);
     sehWritePtr(static_cast<char*>(vc) + 0x40, nullptr);
 
-    // Exact path: set H/S/V for the hue bar and SV square, then exact R/G/B and now,
-    // with vc+0x40 cleared so ViewController::update does not round now through integer HSV.
+    // Exact path: set H/S/V for the hue bar and SV square, then exact R/G/B, optionally
+    // "was" (Current Color, tag 7), and "now" (New Color, tag 8), with vc+0x40 cleared so
+    // ViewController::update does not round now through integer HSV.
     sehUiSetTagInt(ctn, 4, h);
     sehUiSetTagInt(ctn, 5, s);
     sehUiSetTagInt(ctn, 6, v);
     sehUiSetTagInt(ctn, 1, static_cast<int32_t>((opaque >> 16) & 0xFFu));
     sehUiSetTagInt(ctn, 2, static_cast<int32_t>((opaque >> 8) & 0xFFu));
     sehUiSetTagInt(ctn, 3, static_cast<int32_t>(opaque & 0xFFu));
+    if (updateWas) {
+        sehUiSetTagInt(ctn, 7, static_cast<int32_t>(opaque));
+    }
     sehUiSetTagInt(ctn, 8, static_cast<int32_t>(opaque));
+
+    // Match HSVModel::init / HSVModel::recompute active-state rules for hue (tag 4) and sat (tag 5).
+    sehUiSetTagActive(ctn, 4, s != 0 && v != 0);
+    sehUiSetTagActive(ctn, 5, v != 0);
 
     sehWritePtr(static_cast<char*>(vc) + 0x40, savedWin);
     sehChanged(static_cast<char*>(model) + 0x10, 1);
 
-    int32_t t8 = static_cast<int32_t>(opaque);
-    sehGetTagInt(ctn, 8, &t8);
-    outTag8 = static_cast<uint32_t>(t8);
+    if (!readState(model, outTag8, outHsv)) {
+        outTag8 = opaque;
+        outHsv[0] = h;
+        outHsv[1] = s;
+        outHsv[2] = v;
+    }
     return true;
+}
+
+bool writeExactArgb(void* vc, void* model, uint32_t argb, uint32_t& outTag8)
+{
+    int hsv[3]{};
+    return writeModelColor(vc, model, argb, false, outTag8, hsv);
+}
+
+bool resetToArgb(void* vc, void* model, uint32_t argb, uint32_t& outTag8, int outHsv[3])
+{
+    return writeModelColor(vc, model, argb, true, outTag8, outHsv);
 }
 
 void clearWindowPlaceholder(void* vc)

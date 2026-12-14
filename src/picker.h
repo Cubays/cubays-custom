@@ -39,6 +39,10 @@ bool readState(void* model, uint32_t& outTag8, int outHsv[3]);
 // with vc+0x40 cleared during updates to avoid integer-HSV recompute, then one model changed(1)).
 bool writeExactArgb(void* vc, void* model, uint32_t argb, uint32_t& outTag8);
 
+// Resets the picker model to a new baseline colour (updates Current Color / tag 7 "was",
+// New Color / tag 8 "now", H/S/V, exact R/G/B, and H/S active flags, then one model changed(1)).
+bool resetToArgb(void* vc, void* model, uint32_t argb, uint32_t& outTag8, int outHsv[3]);
+
 // Clears the placeholder pointer at vc+0x40 (used during mod exit if a popup is still alive).
 void clearWindowPlaceholder(void* vc);
 

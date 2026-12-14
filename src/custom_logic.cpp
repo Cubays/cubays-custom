@@ -19,6 +19,11 @@ void PickerEditState::seed(uint32_t modelArgb, int h, int s, int v)
     ownWriteArgb = 0;
 }
 
+void PickerEditState::resetFromSwatch(uint32_t modelArgb, int h, int s, int v)
+{
+    seed(modelArgb, h, s, v);
+}
+
 HexInputResult PickerEditState::onHexInput(std::string_view text, uint32_t& outWriteArgb, bool& outNeedsModelWrite)
 {
     outNeedsModelWrite = false;
@@ -119,6 +124,69 @@ bool canEditPaletteSlot(int32_t targetSlot, int32_t paletteCount, bool undoAndRe
 bool canEnableEditRowForEntry(bool entryHasWhiteFrame, int32_t targetSlot, int32_t paletteCount, bool undoAndRemapReady)
 {
     return entryHasWhiteFrame && canEditPaletteSlot(targetSlot, paletteCount, undoAndRemapReady);
+}
+
+bool updateEditRowState(EditRowState& state, int32_t observedSlot, int32_t paletteCount, bool undoAndRemapReady)
+{
+    const bool prevEnabled = state.enabled;
+    if (!state.entryHasWhiteFrame) {
+        state.targetSlot = -1;
+        state.enabled = false;
+        return state.enabled != prevEnabled;
+    }
+    state.targetSlot = (observedSlot >= 0) ? observedSlot : -1;
+    state.enabled = canEnableEditRowForEntry(true, state.targetSlot, paletteCount, undoAndRemapReady);
+    return state.enabled != prevEnabled;
+}
+
+bool shouldIgnoreDeferredMaxEcho(bool& suppressOnce, int32_t expectedVal, int32_t observedVal)
+{
+    if (!suppressOnce) return false;
+    suppressOnce = false;
+    return observedVal == expectedVal;
+}
+
+bool paletteCountChanged(int32_t& lastCount, int32_t currentCount)
+{
+    if (currentCount < 0) return false;
+    const bool changed = (lastCount >= 0 && lastCount != currentCount);
+    lastCount = currentCount;
+    return changed;
+}
+
+bool shouldTriggerUseDefaultReset(bool& wasActive, bool isActiveNow, int32_t observedVal)
+{
+    const bool activeFlipped = (isActiveNow != wasActive);
+    wasActive = isActiveNow;
+    if (observedVal != 0) return true;
+    if (activeFlipped || !isActiveNow) return false;
+    return true;
+}
+
+DipRect intersectRect(const DipRect& a, const DipRect& b)
+{
+    return DipRect{
+        std::max(a.left, b.left),
+        std::max(a.top, b.top),
+        std::min(a.right, b.right),
+        std::min(a.bottom, b.bottom),
+    };
+}
+
+bool rectContains(const DipRect& r, int32_t x, int32_t y)
+{
+    return r.left < r.right && r.top < r.bottom &&
+           x >= r.left && x < r.right &&
+           y >= r.top && y < r.bottom;
+}
+
+bool clientPxToDip(int32_t pxX, int32_t pxY, int32_t clientW, int32_t clientH,
+                   int32_t winDipW, int32_t winDipH, int32_t& outDipX, int32_t& outDipY)
+{
+    if (clientW <= 0 || clientH <= 0 || winDipW <= 0 || winDipH <= 0) return false;
+    outDipX = static_cast<int32_t>((static_cast<int64_t>(pxX) * winDipW) / clientW);
+    outDipY = static_cast<int32_t>((static_cast<int64_t>(pxY) * winDipH) / clientH);
+    return true;
 }
 
 int32_t remapIndexAfterDelete(int32_t oldIdx, int32_t deletedSlot)

@@ -1,10 +1,13 @@
-// Custom mod 0.1.1: embeds Cubase's colour picker, hex input, OK / Cancel, and
-// an always-shown Delete / Replace row (enabled for white-framed user-added
-// palette slots >= 128, disabled otherwise) into Cubase's four colour popups
-// via the core gen-4 skin-extension and Edit History APIs.
-// Hook-free (hot-reloadable). UI thread only.
+// Custom mod 0.1.3: embeds Cubase's colour picker, hex input, OK / Cancel, and
+// an always-shown Delete / Replace row into Cubase's four colour popups via the
+// core gen-4 skin-extension and Edit History APIs. While a popup stays open,
+// clicking swatches or Default updates the picker, Current/New Color, and Hex
+// (resetting edit state), and the Delete / Replace row live-tracks the white-
+// framed custom slot (>= 128). Hook-free (hot-reloadable). UI thread only.
 
 #include <windows.h>
+#include <commctrl.h>
+#include <windowsx.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -77,6 +80,7 @@ using GetColorIndexFn    = uint8_t (__fastcall*)(void* eventOrTrack, int32_t* ou
 using GetTrackFn         = void* (__fastcall*)(void* event);
 using GetResolvedColorFn = uint64_t* (__fastcall*)(void* evCtrlBase, uint64_t* outGtk);
 using ValueByTagFn       = void* (__fastcall*)(void* container, int32_t tag);
+using ViewBoundsFn       = const int32_t* (__fastcall*)(void* uview);
 using TraversalCtorFn    = void* (__fastcall*)(void* mem, void* transformer, void* preparer);
 using PreparerCtorFn     = void* (__fastcall*)(void* mem, void* root, void* parentMacro, uint8_t flag);
 using PreparerDtorFn     = void (__fastcall*)(void* mem);
@@ -102,6 +106,7 @@ struct Syms {
     GetTrackFn         evGetTrack = nullptr;
     GetResolvedColorFn evGetResolvedColor = nullptr;
     ValueByTagFn       ctnValueByTag = nullptr;
+    ViewBoundsFn       viewGetBounds = nullptr;
     TraversalCtorFn    traversalCtor = nullptr;
     PreparerCtorFn     preparerCtor = nullptr;
     PreparerDtorFn     preparerDtor = nullptr;
@@ -117,6 +122,10 @@ struct Syms {
     void* vtUPopupWindow = nullptr;
     void* vtColorSetPrefCtrl = nullptr;
     void* vtBindingValue = nullptr;
+    void* vtIntValue = nullptr;
+    void* vtIntDefValue = nullptr;
+    void* vtCmdColorCell = nullptr;
+    void* vtValColorCell = nullptr;
 };
 
 Syms g_sym;
@@ -499,6 +508,15 @@ int32_t ctnGetIntByTag(void* ctn, int32_t tag)
 // Disables/enables a Binding::Value via Cubase's own IValue::setActive (vslot 13, +0x68 on Value+0x10).
 // Toggles bit 9 (0x200) of Value+0x20 and broadcasts changed(1), which drives UControl::update ->
 // AppUIControl::setEnabled(bool) so bound <push-button> views paint and behave as native disabled buttons.
+bool ivIsActive(void* val)
+{
+    if (!val) return false;
+    void* iface = static_cast<char*>(val) + 0x10; // IValue subobject
+    uint8_t active = 0;
+    if (sehCallR(active, vslotFn(iface, 14), iface)) return active != 0;
+    return false;
+}
+
 bool setValueActive(void* val, bool active)
 {
     if (!val || !g_sym.vtBindingValue || safeVtable(val) != g_sym.vtBindingValue) return false;
@@ -540,9 +558,34 @@ void* indexValueOfController(EntryKind kind, void* ctrl)
 {
     if (!ctrl) return nullptr;
     void* iv = nullptr;
-    if (kind == EntryKind::Track || kind == EntryKind::Event) sehRead(ctrl, 0x120, iv);
-    else if (kind == EntryKind::Select) sehRead(ctrl, 0x150, iv);
+    if (kind == EntryKind::Apply) {
+        if (g_sym.ctnValueByTag) {
+            sehCallR(iv, reinterpret_cast<void*>(g_sym.ctnValueByTag),
+                     static_cast<char*>(ctrl) + 0x128, 1);
+        }
+    } else if (kind == EntryKind::Track || kind == EntryKind::Event) {
+        sehRead(ctrl, 0x120, iv);
+    } else if (kind == EntryKind::Select) {
+        sehRead(ctrl, 0x150, iv);
+    }
     return iv;
+}
+
+void* useDefaultValueOfController(EntryKind kind, void* ctrl)
+{
+    if (!ctrl) return nullptr;
+    void* val = nullptr;
+    if (kind == EntryKind::Apply) {
+        if (g_sym.ctnValueByTag) {
+            sehCallR(val, reinterpret_cast<void*>(g_sym.ctnValueByTag),
+                     static_cast<char*>(ctrl) + 0x128, 2);
+        }
+    } else if (kind == EntryKind::Track || kind == EntryKind::Event) {
+        sehRead(ctrl, 0x130, val);
+    } else if (kind == EntryKind::Select) {
+        sehRead(ctrl, 0x160, val);
+    }
+    return val;
 }
 
 bool farbOfObject(void* obj, int32_t& outIdx)
@@ -742,10 +785,12 @@ void resolveEntryStart(EntryKind kind, void* ctrl, void* pal, uint32_t& outArgb,
             return;
         }
         if (pal) {
+            // IColorSet::getColor (vslot 4) returns packed 32-bit ARGB (0xFFFFFFFF for -1),
+            // matching SelectColorFromColorSetPopupController's own colorspec.
             void* ics = static_cast<char*>(pal) + 0x10;
-            uint64_t gtk = 0;
-            if (sehCallR(gtk, vslotFn(ics, 4), ics, idx)) {
-                outArgb = custom::hex::gtkColorToArgb(gtk) | 0xFF000000u;
+            uint32_t argb = 0;
+            if (sehCallR(argb, vslotFn(ics, 4), ics, idx)) {
+                outArgb = argb | 0xFF000000u;
             }
         }
     }
@@ -1056,24 +1101,319 @@ bool deletePaletteSlotUndoable(EntryKind entry, void* ctrl, void* pal, int32_t d
     return true;
 }
 
-// ---------------------------------------------------------------- Per-popup state
+// ---------------------------------------------------------------- Per-popup state & IDependent listeners
+// Minimal Steinberg::IDependent COM object (4 vtable slots: queryInterface, addRef, release, update).
+// Attached to the entry's colorIndex (tag 1 on Entry 1; Binding::IntValue on Entries 2-3;
+// Binding::IntDefValue on Entry 4) and useDefault (Binding::Value) so the picker, Hex field,
+// and (on Entries 2-4) Delete / Replace row follow swatch and Default clicks while the popup stays open.
+enum class WatchKind {
+    ColorIndex = 0,
+    UseDefault = 1,
+};
+
+struct ValueDep {
+    void* const* vtable;
+    int          popupId;
+    WatchKind    kind;
+};
+
+struct WatchedValue {
+    void*     obj = nullptr; // addRef'd Binding::Value / IntValue / IntDefValue
+    ValueDep* dep = nullptr;
+};
+
+// Windows COM-compatible TUID bytes for Steinberg::FUnknown and Steinberg::IDependent.
+constexpr uint8_t kFUnknownIid[16] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+};
+constexpr uint8_t kIDependentIid[16] = {
+    0xAE, 0x7A, 0x2B, 0xF5, 0x72, 0xDE, 0x6D, 0x41,
+    0x8A, 0xF1, 0x8A, 0xCE, 0x9D, 0xD7, 0xBD, 0x5E,
+};
+// Steinberg::UI::Platform::IWin32Window IID (from Win32PlugFrame::create 0x392F04A -> 0x4798B40).
+constexpr uint8_t kIWin32WindowIid[16] = {
+    0x43, 0xBE, 0x06, 0xC4, 0xB9, 0xAD, 0x43, 0xC8,
+    0x90, 0xBA, 0x16, 0x14, 0xD9, 0xB9, 0x2B, 0x62,
+};
+constexpr int32_t kComResultOk       = 0;
+constexpr int32_t kComNoInterface    = static_cast<int32_t>(0x80004002u);
+constexpr int32_t kDepMsgChanged     = 1;
+constexpr int32_t kDepMsgDestroyed   = 2;
+constexpr int32_t kDepMsgWillDestroy = 3;
+
 struct Popup {
-    int                     id = 0;
-    bool                    alive = true;
-    EntryKind               entry = EntryKind::None;
-    void*                   ctrl = nullptr;
-    int32_t                 targetSlot = -1;
-    bool                    canEditSlot = false;
-    custom::picker::Instance picker{};
-    CuController            row = nullptr;
-    void*                   rowNativeCtn = nullptr;
-    void*                   rowView = nullptr;
+    int                            id = 0;
+    bool                           alive = true;
+    EntryKind                      entry = EntryKind::None;
+    void*                          ctrl = nullptr;
+    custom::logic::EditRowState    editRow{};
+    WatchedValue                   watchedColorIndex{};
+    WatchedValue                   watchedUseDefault{};
+    bool                           useDefaultWasActive = true;
+    HWND                           popupHwnd = nullptr;
+    void*                          popupWin = nullptr;
+    bool                           suppressMaxEcho = false;
+    int32_t                        maxEchoVal = INT32_MIN;
+    int32_t                        lastPaletteCount = -1;
+    custom::picker::Instance       picker{};
+    CuController                   row = nullptr;
+    void*                          rowNativeCtn = nullptr; // alive until rowDestroyed
+    void*                          rowView = nullptr;
     custom::logic::PickerEditState edit{};
 };
+
+constexpr UINT_PTR kPopupSubclassId = 0x43555354u; // 'CUST'
 
 std::map<int, Popup> g_popups;
 std::map<void*, int> g_byVc;
 int g_nextPopupId = 1;
+
+void setHexFieldText(Popup& p, const std::string& text);
+
+bool isWatchedIntValue(void* iv)
+{
+    if (!iv) return false;
+    void* vt = safeVtable(iv);
+    return vt && ((g_sym.vtIntValue && vt == g_sym.vtIntValue) ||
+                  (g_sym.vtIntDefValue && vt == g_sym.vtIntDefValue));
+}
+
+bool isWatchedBindingValue(void* val)
+{
+    if (!val || !g_sym.vtBindingValue) return false;
+    return safeVtable(val) == g_sym.vtBindingValue;
+}
+
+bool hasExpectedIndexVtable(EntryKind entry)
+{
+    return (entry == EntryKind::Select) ? (g_sym.vtIntDefValue != nullptr) : (g_sym.vtIntValue != nullptr);
+}
+
+void applyEditRowButtons(const Popup& p)
+{
+    if (!p.rowNativeCtn) return;
+    const bool prevSyncing = g_syncing;
+    g_syncing = true;
+    const bool dOk = setRowButtonEnabled(p.rowNativeCtn, kTagDelete, p.editRow.enabled);
+    const bool rOk = setRowButtonEnabled(p.rowNativeCtn, kTagReplace, p.editRow.enabled);
+    g_syncing = prevSyncing;
+    if ((!dOk || !rOk) && H) {
+        H->log(H, CU_LOG_WARN, "custom: popup #%d could not %s Delete/Replace buttons (%d, %d)",
+               p.id, p.editRow.enabled ? "enable" : "disable", dOk ? 1 : 0, rOk ? 1 : 0);
+    }
+}
+
+void syncPopupEditRow(Popup& p, bool forceApplyButtons)
+{
+    int32_t observedSlot = -1;
+    if (p.editRow.entryHasWhiteFrame) {
+        void* iv = p.watchedColorIndex.obj ? p.watchedColorIndex.obj : indexValueOfController(p.entry, p.ctrl);
+        observedSlot = ivGetInt(iv);
+    }
+    void* pal = paletteOfController(p.ctrl);
+    const int32_t count = pal ? palCount(pal) : -1;
+    if (count >= 0) p.lastPaletteCount = count;
+    const bool changed = custom::logic::updateEditRowState(p.editRow, observedSlot, count >= 0 ? count : 0, g_editSlotReady);
+    if (forceApplyButtons || changed) {
+        applyEditRowButtons(p);
+    }
+}
+
+uint32_t resolveFollowedColor(const Popup& p, int32_t idx, bool isDefaultAction)
+{
+    void* pal = paletteOfController(p.ctrl);
+    uint32_t argb = 0xFF808080u;
+    if (p.entry == EntryKind::Apply) {
+        if (!isDefaultAction && pal && idx >= 0 && idx < palCount(pal)) {
+            return palGetArgb(pal, idx);
+        }
+        resolveEntry1Start(p.ctrl, pal, argb);
+        return argb;
+    }
+    int32_t unusedSlot = -1;
+    resolveEntryStart(p.entry, p.ctrl, pal, argb, unusedSlot);
+    return argb;
+}
+
+void syncPickerToFollowedColor(Popup& p, uint32_t argb)
+{
+    if (!p.picker.vc || !p.picker.model) return;
+    uint32_t tag8 = argb | 0xFF000000u;
+    int hsv[3]{};
+    if (!custom::picker::resetToArgb(p.picker.vc, p.picker.model, argb, tag8, hsv)) return;
+    p.edit.resetFromSwatch(tag8, hsv[0], hsv[1], hsv[2]);
+    setHexFieldText(p, custom::hex::formatRgb(tag8));
+}
+
+int32_t __fastcall valueDepQI(ValueDep* self, const uint8_t* iid, void** obj)
+{
+    if (!obj) return kComNoInterface;
+    if (iid && (std::memcmp(iid, kFUnknownIid, 16) == 0 || std::memcmp(iid, kIDependentIid, 16) == 0)) {
+        *obj = self;
+        return kComResultOk;
+    }
+    *obj = nullptr;
+    return kComNoInterface;
+}
+
+uint32_t __fastcall valueDepAddRef(ValueDep*) { return 1; }
+uint32_t __fastcall valueDepRelease(ValueDep*) { return 1; }
+
+void __fastcall valueDepUpdate(ValueDep* self, void*, int32_t message)
+{
+    if (g_exiting || !self) return;
+    auto it = g_popups.find(self->popupId);
+    if (it == g_popups.end() || !it->second.alive) return;
+    Popup& p = it->second;
+    WatchedValue& w = (self->kind == WatchKind::ColorIndex) ? p.watchedColorIndex : p.watchedUseDefault;
+
+    if (message == kDepMsgDestroyed) {
+        // Detach from UpdateHandler while Binding::Value's vtable is still intact; do NOT release during dtor.
+        if (w.obj) {
+            sehCallV(vslotFn(w.obj, 9), w.obj, self);
+            w.obj = nullptr;
+        }
+        if (self->kind == WatchKind::ColorIndex &&
+            custom::logic::updateEditRowState(p.editRow, -1, 0, g_editSlotReady)) {
+            applyEditRowButtons(p);
+        }
+        return;
+    }
+
+    if (message == kDepMsgWillDestroy) {
+        if (w.obj) {
+            sehCallV(vslotFn(w.obj, 9), w.obj, self);
+        }
+        if (self->kind == WatchKind::ColorIndex &&
+            custom::logic::updateEditRowState(p.editRow, -1, 0, g_editSlotReady)) {
+            applyEditRowButtons(p);
+        }
+        return;
+    }
+
+    if (message != kDepMsgChanged || !w.obj) return;
+
+    if (self->kind == WatchKind::ColorIndex) {
+        const int32_t idx = ivGetInt(w.obj);
+        if (custom::logic::shouldIgnoreDeferredMaxEcho(p.suppressMaxEcho, p.maxEchoVal, idx)) {
+            return;
+        }
+        syncPopupEditRow(p, false);
+        const uint32_t argb = resolveFollowedColor(p, idx, idx < 0);
+        syncPickerToFollowedColor(p, argb);
+        if (H) {
+            const std::string hexStr = custom::hex::formatRgb(argb);
+            H->log(H, CU_LOG_DEBUG, "custom: popup #%d colorIndex changed -> idx=%d targetSlot=%d enabled=%d picker=%s",
+                   p.id, idx, p.editRow.targetSlot, p.editRow.enabled ? 1 : 0, hexStr.c_str());
+        }
+        return;
+    }
+
+    // WatchKind::UseDefault: PushSwitch::handleMouseRelease sets 1 then 0 synchronously before idle
+    // delivery, so ivGetInt is 0 when kChanged arrives; filter out IValue::setActive flips instead.
+    const int32_t val = ivGetInt(w.obj);
+    const bool activeNow = ivIsActive(w.obj);
+    if (!custom::logic::shouldTriggerUseDefaultReset(p.useDefaultWasActive, activeNow, val)) {
+        return;
+    }
+    syncPopupEditRow(p, false);
+    const uint32_t argb = resolveFollowedColor(p, -1, true);
+    syncPickerToFollowedColor(p, argb);
+    if (H) {
+        const std::string hexStr = custom::hex::formatRgb(argb);
+        H->log(H, CU_LOG_DEBUG, "custom: popup #%d useDefault triggered (val=%d active=%d) -> targetSlot=%d enabled=%d picker=%s",
+               p.id, val, activeNow ? 1 : 0, p.editRow.targetSlot, p.editRow.enabled ? 1 : 0, hexStr.c_str());
+    }
+}
+
+void* const kValueDepVtable[4] = {
+    reinterpret_cast<void*>(&valueDepQI),
+    reinterpret_cast<void*>(&valueDepAddRef),
+    reinterpret_cast<void*>(&valueDepRelease),
+    reinterpret_cast<void*>(&valueDepUpdate),
+};
+
+void attachWatchedValue(int popupId, WatchKind kind, const char* label, void* obj, WatchedValue& w)
+{
+    if (!obj || w.dep) return;
+    uint32_t refs = 0;
+    if (!sehCallR(refs, vslotFn(obj, 1), obj)) return; // FObject::addRef
+    auto* dep = new ValueDep{ kValueDepVtable, popupId, kind };
+    if (!sehCallV(vslotFn(obj, 8), obj, dep)) {        // Binding::Value::addDependent
+        delete dep;
+        uint32_t rem = 0;
+        sehCallR(rem, vslotFn(obj, 2), obj);           // FObject::release
+        return;
+    }
+    w.obj = obj;
+    w.dep = dep;
+    if (H) {
+        H->log(H, CU_LOG_DEBUG, "custom: popup #%d watching %s %p (refs=%u)",
+               popupId, label, obj, refs);
+    }
+}
+
+void detachWatchedValue(int popupId, const char* label, WatchedValue& w)
+{
+    void* obj = w.obj;
+    ValueDep* dep = w.dep;
+    w.obj = nullptr;
+    w.dep = nullptr;
+    if (obj && dep) {
+        sehCallV(vslotFn(obj, 9), obj, dep);           // FObject::removeDependent
+        uint32_t rem = 0;
+        if (sehCallR(rem, vslotFn(obj, 2), obj) && H) { // FObject::release
+            H->log(H, CU_LOG_DEBUG, "custom: popup #%d detached %s %p (refs remaining=%u)",
+                   popupId, label, obj, rem);
+        }
+    }
+    delete dep;
+}
+
+void attachPopupDeps(Popup& p)
+{
+    if (!hasExpectedIndexVtable(p.entry)) return;
+
+    if (!p.watchedColorIndex.dep) {
+        void* iv = indexValueOfController(p.entry, p.ctrl);
+        if (isWatchedIntValue(iv)) {
+            // Entry 1's cached tag 1 initializes max to the palette count when the window opened;
+            // raise it before watching so clicking newly appended user slots (>= 128) is not clamped.
+            if (p.entry == EntryKind::Apply) {
+                void* pal = paletteOfController(p.ctrl);
+                const int32_t count = pal ? palCount(pal) : 0;
+                const int32_t mx = ivGetMax(iv);
+                if (count > 0 && count - 1 > mx) {
+                    p.maxEchoVal = ivGetInt(iv);
+                    p.suppressMaxEcho = true;
+                    ivSetMax(iv, count - 1);
+                }
+            }
+            attachWatchedValue(p.id, WatchKind::ColorIndex, "colorIndex", iv, p.watchedColorIndex);
+        } else if (H) {
+            H->log(H, CU_LOG_WARN, "custom: popup #%d colorIndex %p unexpected vtable - live follow off",
+                   p.id, iv);
+        }
+    }
+
+    if (!p.watchedUseDefault.dep) {
+        void* defVal = useDefaultValueOfController(p.entry, p.ctrl);
+        if (isWatchedBindingValue(defVal)) {
+            p.useDefaultWasActive = ivIsActive(defVal);
+            attachWatchedValue(p.id, WatchKind::UseDefault, "useDefault", defVal, p.watchedUseDefault);
+        }
+    }
+}
+
+void detachPopupSubclass(Popup& p);
+
+void detachPopupDeps(Popup& p)
+{
+    detachPopupSubclass(p);
+    detachWatchedValue(p.id, "useDefault", p.watchedUseDefault);
+    detachWatchedValue(p.id, "colorIndex", p.watchedColorIndex);
+}
 
 void updatePollTimer()
 {
@@ -1097,9 +1437,10 @@ void updatePollTimer()
 void setHexFieldText(Popup& p, const std::string& text)
 {
     if (!p.row || !H || !CU_HOST_HAS_FN(H, valueSetText)) return;
+    const bool prevSyncing = g_syncing;
     g_syncing = true;
     H->valueSetText(p.row, kTagHex, text.c_str());
-    g_syncing = false;
+    g_syncing = prevSyncing;
 }
 
 std::string getHexFieldText(const Popup& p)
@@ -1119,6 +1460,194 @@ void closePopupWindow(const Popup& p)
     if (vt == g_sym.vtUPanel || vt == g_sym.vtUPopupWindow) {
         sehCallV(vslotFn(win, 120), win); // UWindow::close
     }
+}
+
+// ---------------------------------------------------------------- Popup window subclass (swatch re-click detection)
+// Binding::IntValue::setInt suppresses changed(1) when clicking the swatch that is already current.
+// Subclassing only the open popup's Win32 HWND (hook-free, removed on teardown / WM_NCDESTROY / exit)
+// lets us detect a left-click on any visible IndexColorCell without polling.
+bool readViewBounds(void* uv, int32_t outBnd[4])
+{
+    if (!uv || !g_sym.viewGetBounds) return false;
+    const int32_t* bnd = nullptr;
+    if (!sehCallR(bnd, reinterpret_cast<void*>(g_sym.viewGetBounds), uv) || !bnd) return false;
+    return sehCopy(bnd, outBnd, sizeof(int32_t) * 4);
+}
+
+int32_t hitTestColorCellRec(void* uv, void* skipView, const custom::logic::DipRect& clip,
+                            int32_t dipX, int32_t dipY, int depth)
+{
+    if (!uv || depth > 16 || uv == skipView) return -1;
+    uint32_t flags = 0;
+    if (!sehRead(uv, 0x28, flags) || (flags & 1u) == 0) return -1; // hidden view
+
+    custom::logic::DipRect viewClip = clip;
+    void* node = nullptr;
+    if (!sehRead(uv, 0x30, node) || !node) return -1;
+
+    if (depth > 0) {
+        int32_t bnd[4]{};
+        int32_t frame[4]{};
+        int32_t orig[2]{ 0, 0 };
+        if (!readViewBounds(uv, bnd) || !sehCopy(static_cast<const char*>(node) + 0x200, frame, sizeof(frame)) ||
+            !sehCallV(vslotFn(uv, 100), uv, orig)) {
+            return -1;
+        }
+        const int32_t vpLeft = orig[0] - bnd[0];
+        const int32_t vpTop = orig[1] - bnd[1];
+        const custom::logic::DipRect vpRect{
+            vpLeft,
+            vpTop,
+            vpLeft + (frame[2] - frame[0]),
+            vpTop + (frame[3] - frame[1]),
+        };
+        viewClip = custom::logic::intersectRect(clip, vpRect);
+    }
+
+    if (!custom::logic::rectContains(viewClip, dipX, dipY)) return -1;
+
+    void* vt = safeVtable(uv);
+    if (vt && ((g_sym.vtCmdColorCell && vt == g_sym.vtCmdColorCell) ||
+               (g_sym.vtValColorCell && vt == g_sym.vtValColorCell))) {
+        int32_t slot = -1;
+        return (sehRead(uv, 0x58, slot) && slot >= 0) ? slot : -1;
+    }
+
+    void** data = nullptr;
+    size_t byteLen = 0;
+    if (!sehRead(node, 0x198, data) || !sehRead(node, 0x1A0, byteLen) || !data) return -1;
+    size_t n = byteLen >> 3;
+    if (n > 2048) n = 2048;
+    for (size_t i = 0; i < n; ++i) {
+        void* chNode = nullptr;
+        if (!sehCopy(data + i, &chNode, sizeof(chNode)) || !chNode) continue;
+        void* chView = nullptr;
+        if (sehRead(chNode, 0x138, chView) && chView) {
+            const int32_t hit = hitTestColorCellRec(chView, skipView, viewClip, dipX, dipY, depth + 1);
+            if (hit >= 0) return hit;
+        }
+    }
+    return -1;
+}
+
+int32_t hitTestPopupColorCell(const Popup& p, HWND hwnd, int32_t clientX, int32_t clientY)
+{
+    if (!p.popupWin || !g_sym.viewGetBounds || (!g_sym.vtCmdColorCell && !g_sym.vtValColorCell)) return -1;
+    RECT rc{};
+    if (!GetClientRect(hwnd, &rc)) return -1;
+    int32_t wb[4]{};
+    if (!readViewBounds(p.popupWin, wb)) return -1;
+    const int32_t winDipW = wb[2] - wb[0];
+    const int32_t winDipH = wb[3] - wb[1];
+    int32_t dipX = 0, dipY = 0;
+    if (!custom::logic::clientPxToDip(clientX, clientY, rc.right - rc.left, rc.bottom - rc.top,
+                                      winDipW, winDipH, dipX, dipY)) {
+        return -1;
+    }
+    const custom::logic::DipRect rootClip{ 0, 0, winDipW, winDipH };
+    return hitTestColorCellRec(p.popupWin, p.picker.view, rootClip, dipX, dipY, 0);
+}
+
+LRESULT CALLBACK popupSubclassProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                   UINT_PTR uIdSubclass, DWORD_PTR dwRefData)
+{
+    const int popupId = static_cast<int>(dwRefData);
+
+    if (msg == WM_NCDESTROY) {
+        RemoveWindowSubclass(hwnd, &popupSubclassProc, uIdSubclass);
+        auto it = g_popups.find(popupId);
+        if (it != g_popups.end() && it->second.popupHwnd == hwnd) {
+            it->second.popupHwnd = nullptr;
+            it->second.popupWin = nullptr;
+        }
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    }
+
+    if (msg == WM_LBUTTONDOWN && !g_exiting) {
+        int32_t hitSlot = -1;
+        int32_t idxBefore = INT32_MIN;
+        auto beforeIt = g_popups.find(popupId);
+        if (beforeIt != g_popups.end() && beforeIt->second.alive && beforeIt->second.popupWin) {
+            Popup& p = beforeIt->second;
+            hitSlot = hitTestPopupColorCell(p, hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+            if (hitSlot >= 0) {
+                void* iv = p.watchedColorIndex.obj ? p.watchedColorIndex.obj : indexValueOfController(p.entry, p.ctrl);
+                idxBefore = ivGetInt(iv);
+            }
+        }
+
+        const LRESULT res = DefSubclassProc(hwnd, msg, wp, lp);
+
+        if (hitSlot >= 0 && !g_exiting) {
+            auto afterIt = g_popups.find(popupId);
+            if (afterIt != g_popups.end() && afterIt->second.alive) {
+                Popup& p = afterIt->second;
+                void* iv = p.watchedColorIndex.obj ? p.watchedColorIndex.obj : indexValueOfController(p.entry, p.ctrl);
+                const int32_t idxAfter = ivGetInt(iv);
+                if (!p.watchedColorIndex.obj || idxAfter == idxBefore) {
+                    syncPopupEditRow(p, false);
+                    const uint32_t argb = resolveFollowedColor(p, hitSlot, false);
+                    syncPickerToFollowedColor(p, argb);
+                    if (H) {
+                        const std::string hexStr = custom::hex::formatRgb(argb);
+                        H->log(H, CU_LOG_DEBUG, "custom: popup #%d swatch re-clicked -> slot=%d targetSlot=%d enabled=%d picker=%s",
+                               p.id, hitSlot, p.editRow.targetSlot, p.editRow.enabled ? 1 : 0, hexStr.c_str());
+                    }
+                }
+            }
+        }
+        return res;
+    }
+
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+void attachPopupSubclass(int popupId)
+{
+    if (g_exiting || !g_sym.viewGetBounds || (!g_sym.vtCmdColorCell && !g_sym.vtValColorCell)) return;
+    auto it = g_popups.find(popupId);
+    if (it == g_popups.end() || !it->second.alive || it->second.popupHwnd) return;
+    Popup& p = it->second;
+
+    void* view = p.rowView ? p.rowView : p.picker.view;
+    if (!view) return;
+    void* win = nullptr;
+    if (!sehCallR(win, vslotFn(view, 94), view) || !win) return;
+    void* winVt = safeVtable(win);
+    if (winVt != g_sym.vtUPanel && winVt != g_sym.vtUPopupWindow) return;
+
+    void* impl = nullptr;
+    void* pwin = nullptr;
+    HWND hwnd = nullptr;
+    if (sehRead(win, 0x50, impl) && impl && sehRead(impl, 0x80, pwin) && pwin) {
+        void* w32 = nullptr;
+        int32_t qr = kComNoInterface;
+        if (sehCallR(qr, vslotFn(pwin, 0), pwin, kIWin32WindowIid, &w32) && qr == kComResultOk && w32) {
+            sehCallR(hwnd, vslotFn(w32, 3), w32);
+            sehCallV(vslotFn(w32, 2), w32);
+        }
+    }
+    if (!hwnd || !IsWindow(hwnd) || GetWindowThreadProcessId(hwnd, nullptr) != GetCurrentThreadId()) return;
+
+    if (SetWindowSubclass(hwnd, &popupSubclassProc, kPopupSubclassId, static_cast<DWORD_PTR>(p.id))) {
+        p.popupHwnd = hwnd;
+        p.popupWin = win;
+        if (H) {
+            H->log(H, CU_LOG_DEBUG, "custom: popup #%d watching window %p (hwnd=%p)", p.id, win, hwnd);
+        }
+    }
+}
+
+void detachPopupSubclass(Popup& p)
+{
+    if (p.popupHwnd) {
+        RemoveWindowSubclass(p.popupHwnd, &popupSubclassProc, kPopupSubclassId);
+        if (H) {
+            H->log(H, CU_LOG_DEBUG, "custom: popup #%d detached window subclass %p", p.id, p.popupHwnd);
+        }
+        p.popupHwnd = nullptr;
+    }
+    p.popupWin = nullptr;
 }
 
 void schedulePopupClose(int popupId)
@@ -1173,6 +1702,9 @@ void rowDestroyed(void* user, CuController)
     const int id = static_cast<int>(reinterpret_cast<intptr_t>(user));
     auto it = g_popups.find(id);
     if (it == g_popups.end()) return;
+
+    detachPopupDeps(it->second);
+    it->second.rowNativeCtn = nullptr;
 
     void* vc = it->second.picker.vc;
     const bool releaseVc = it->second.picker.vcOwnedByUs && vc != nullptr;
@@ -1237,19 +1769,21 @@ void rowValueChanged(void* user, CuController c, int tag)
     if (tag == kTagOk) {
         applyOkForPopup(p);
     } else if (tag == kTagReplace) {
-        if (!p.canEditSlot) return;
+        syncPopupEditRow(p, false);
+        if (!p.editRow.enabled) return;
         uint32_t tag8 = 0;
         int hsv[3]{};
         const bool modelOk = p.picker.model && custom::picker::readState(p.picker.model, tag8, hsv);
         uint32_t argb = 0;
         if (p.edit.resolveApplyColor(modelOk, tag8, argb)) {
             void* pal = paletteOfController(p.ctrl);
-            replacePaletteSlotUndoable(pal, p.targetSlot, argb);
+            replacePaletteSlotUndoable(pal, p.editRow.targetSlot, argb);
         }
     } else if (tag == kTagDelete) {
-        if (!p.canEditSlot) return;
+        syncPopupEditRow(p, false);
+        if (!p.editRow.enabled) return;
         void* pal = paletteOfController(p.ctrl);
-        deletePaletteSlotUndoable(p.entry, p.ctrl, pal, p.targetSlot);
+        deletePaletteSlotUndoable(p.entry, p.ctrl, pal, p.editRow.targetSlot);
     }
     // Cancel (and all other actions) close the popup.
     schedulePopupClose(id);
@@ -1364,18 +1898,8 @@ CuView buttonsViewFactory(void*, const CuSkinViewSite* site)
     auto afterIt = g_popups.find(popupId);
     if (afterIt == g_popups.end() || !afterIt->second.alive) return view;
     Popup& p = afterIt->second;
-    void* nativeCtn = p.rowNativeCtn;
-    p.rowNativeCtn = nullptr;
-    if (!p.canEditSlot) {
-        g_syncing = true;
-        const bool dOk = setRowButtonEnabled(nativeCtn, kTagDelete, false);
-        const bool rOk = setRowButtonEnabled(nativeCtn, kTagReplace, false);
-        g_syncing = false;
-        if (!dOk || !rOk) {
-            H->log(H, CU_LOG_WARN, "custom: popup #%d could not disable Delete/Replace buttons (%d, %d)",
-                   popupId, dOk ? 1 : 0, rOk ? 1 : 0);
-        }
-    }
+    attachPopupDeps(p);
+    syncPopupEditRow(p, false);
     if (p.picker.model) {
         uint32_t tag8 = 0;
         int hsv[3]{};
@@ -1405,8 +1929,6 @@ CuView pickerViewFactory(void*, const CuSkinViewSite* site)
     resolveEntryStart(entry, ctrl, pal, startArgb, targetSlot);
 
     const bool entryHasWhiteFrame = (entry != EntryKind::Apply);
-    const bool canEdit = custom::logic::canEnableEditRowForEntry(
-        entryHasWhiteFrame, targetSlot, palCount(pal), g_editSlotReady);
 
     custom::picker::Instance inst{};
     if (!custom::picker::createController(startArgb, inst)) {
@@ -1420,16 +1942,22 @@ CuView pickerViewFactory(void*, const CuSkinViewSite* site)
     p.alive = true;
     p.entry = entry;
     p.ctrl = ctrl;
-    p.targetSlot = targetSlot;
-    p.canEditSlot = canEdit;
+    // Newly created native push-buttons start active; buttonsViewFactory syncs them to the live slot.
+    p.editRow.entryHasWhiteFrame = entryHasWhiteFrame;
+    p.editRow.targetSlot = entryHasWhiteFrame ? targetSlot : -1;
+    p.editRow.enabled = true;
     p.picker = inst;
     g_popups[id] = p;
     g_byVc[inst.vc] = id;
 
     const char* contentTmpl = "custom.PickerContent";
     if (!custom::picker::createView(g_popups[id].picker, contentTmpl)) {
+        auto failIt = g_popups.find(id);
+        if (failIt != g_popups.end()) {
+            detachPopupDeps(failIt->second);
+            g_popups.erase(failIt);
+        }
         g_byVc.erase(inst.vc);
-        g_popups.erase(id);
         H->log(H, CU_LOG_WARN, "custom: failed to create picker view from %s", contentTmpl);
         return nullptr;
     }
@@ -1440,6 +1968,7 @@ CuView pickerViewFactory(void*, const CuSkinViewSite* site)
     if (!builtIt->second.row) {
         // Buttons view was never created, so rowDestroyed will never run; clear our placeholder
         // unconditionally (so DLL unload cannot leave a dangling vc+0x40) and drop our refs now.
+        detachPopupDeps(builtIt->second);
         if (builtIt->second.picker.vc) {
             custom::picker::clearWindowPlaceholder(builtIt->second.picker.vc);
         }
@@ -1456,6 +1985,11 @@ CuView pickerViewFactory(void*, const CuSkinViewSite* site)
     }
 
     updatePollTimer();
+    if (H && H->postToUi) {
+        H->postToUi(H, [](void* u) {
+            attachPopupSubclass(static_cast<int>(reinterpret_cast<intptr_t>(u)));
+        }, reinterpret_cast<void*>(static_cast<intptr_t>(id)));
+    }
     return reinterpret_cast<CuView>(builtView);
 }
 
@@ -1471,6 +2005,13 @@ void pollModels()
         std::string newHex;
         if (p.edit.onModelPolled(tag8, hsv[0], hsv[1], hsv[2], newHex)) {
             setHexFieldText(p, newHex);
+        }
+        if (p.editRow.entryHasWhiteFrame) {
+            void* pal = paletteOfController(p.ctrl);
+            const int32_t count = pal ? palCount(pal) : -1;
+            if (custom::logic::paletteCountChanged(p.lastPaletteCount, count)) {
+                syncPopupEditRow(p, false);
+            }
         }
     }
 }
@@ -1529,6 +2070,13 @@ bool resolveCoreSymbols(std::string& missing)
     g_sym.vtUPanel        = reqVt(".?AVUPanel@Steinberg@@");
     g_sym.vtUPopupWindow  = reqVt(".?AVUPopupWindow@Steinberg@@");
     g_sym.vtBindingValue  = reqVt(".?AVValue@Binding@Steinberg@@");
+
+    // Optional live-follow vtables (missing -> mod still starts; swatch/row following degrades off).
+    g_sym.vtIntValue      = H->vtable(".?AVIntValue@Binding@Steinberg@@", 0);
+    g_sym.vtIntDefValue   = H->vtable(".?AVIntDefValue@Binding@Steinberg@@", 0);
+    g_sym.vtCmdColorCell  = H->vtable(".?AVCommandIndexColorCell@RenderHelper@Steinberg@@", 0);
+    g_sym.vtValColorCell  = H->vtable(".?AVValueIndexColorCell@RenderHelper@Steinberg@@", 0);
+    g_sym.viewGetBounds   = reinterpret_cast<ViewBoundsFn>(H->resolve("UView::getBounds"));
 
     // Optional verified track-selection helper (fallback uses core trackList/trackInfo for start colour).
     g_sym.collectSelected = reinterpret_cast<CollectSelectedFn>(H->resolve("Tracks::collectSelected"));
@@ -1622,6 +2170,16 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
     if (!g_editSlotReady) {
         H->log(H, CU_LOG_WARN, "custom: Delete / Replace buttons disabled (Edit History or remap symbols missing)");
     }
+    if (!g_sym.vtIntValue || !g_sym.vtIntDefValue) {
+        H->log(H, CU_LOG_WARN,
+               "custom: Binding::IntValue/IntDefValue vtable missing (IntValue=%d IntDefValue=%d) - live swatch follow off where unavailable",
+               g_sym.vtIntValue ? 1 : 0, g_sym.vtIntDefValue ? 1 : 0);
+    }
+    if (!g_sym.vtCmdColorCell || !g_sym.vtValColorCell || !g_sym.viewGetBounds) {
+        H->log(H, CU_LOG_WARN,
+               "custom: IndexColorCell vtable or UView::getBounds missing (cmd=%d val=%d bounds=%d) - swatch re-click reset off where unavailable",
+               g_sym.vtCmdColorCell ? 1 : 0, g_sym.vtValColorCell ? 1 : 0, g_sym.viewGetBounds ? 1 : 0);
+    }
     if (!CU_HOST_HAS_FN(host, colorSetPageRefresh)) {
         H->log(H, CU_LOG_WARN, "custom: colorSetPageRefresh unavailable - palette reuse works, appending disabled");
     }
@@ -1671,7 +2229,7 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
         return 1;
     }
 
-    H->log(H, CU_LOG_INFO, "custom 0.1.1 ready (editSlot=%d)", g_editSlotReady ? 1 : 0);
+    H->log(H, CU_LOG_INFO, "custom 0.1.3 ready (editSlot=%d)", g_editSlotReady ? 1 : 0);
     return 0;
 }
 
@@ -1706,6 +2264,8 @@ extern "C" CU_EXPORT void CubaysModExit(void)
     g_popups.clear();
     g_byVc.clear();
     for (auto& p : leftover) {
+        detachPopupDeps(p);
+        p.rowNativeCtn = nullptr;
         custom::picker::clearWindowPlaceholder(p.picker.vc);
         if (p.picker.modelOwnedByUs && p.picker.model) {
             custom::picker::releaseModel(p.picker.model);

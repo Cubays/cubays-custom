@@ -1,7 +1,7 @@
 {
   "id": "custom",
   "name": "Custom",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "author": "Cubays",
   "description": {
     "en": "Embeds Cubase's colour picker, hex input, and custom-slot delete/replace into colour popups.",

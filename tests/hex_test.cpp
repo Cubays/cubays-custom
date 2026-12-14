@@ -292,6 +292,196 @@ void testDeleteReplaceHelpers()
     CHECK(!canReplaceSlotAt(-1, 129));
 }
 
+void testEditRowFollowSelection()
+{
+    using namespace custom::logic;
+
+    // 1. Entries 2-4: opens on preset slot 0 (disabled), then user clicks user slot 128 -> enabled, target=128.
+    EditRowState st{ true, -1, false };
+    CHECK(!updateEditRowState(st, 0, 130, true));
+    CHECK(st.targetSlot == 0 && !st.enabled);
+
+    // Preset -> another preset: target moves, enabled stays false (no redundant UI toggle).
+    CHECK(!updateEditRowState(st, 127, 130, true));
+    CHECK(st.targetSlot == 127 && !st.enabled);
+
+    // Preset -> user slot 128: enabled flips false -> true, target becomes 128.
+    CHECK(updateEditRowState(st, 128, 130, true));
+    CHECK(st.targetSlot == 128 && st.enabled);
+
+    // User slot 128 -> user slot 129: target MUST follow to 129, enabled stays true (returns false).
+    CHECK(!updateEditRowState(st, 129, 130, true));
+    CHECK(st.targetSlot == 129 && st.enabled);
+
+    // User slot 129 -> preset slot 3: enabled flips true -> false, target becomes 3.
+    CHECK(updateEditRowState(st, 3, 130, true));
+    CHECK(st.targetSlot == 3 && !st.enabled);
+
+    // Preset -> user slot 128 -> Default (-1): enabled flips true -> false, target becomes -1.
+    CHECK(updateEditRowState(st, 128, 130, true));
+    CHECK(st.targetSlot == 128 && st.enabled);
+    CHECK(updateEditRowState(st, -1, 130, true));
+    CHECK(st.targetSlot == -1 && !st.enabled);
+
+    // Unreadable / negative sentinel normalizes to -1.
+    CHECK(!updateEditRowState(st, INT32_MIN, 130, true));
+    CHECK(st.targetSlot == -1 && !st.enabled);
+
+    // 2. Opens on user slot 128 (enabled), then palette shrinks externally to 128 -> disables.
+    EditRowState openUser{ true, -1, false };
+    CHECK(updateEditRowState(openUser, 128, 129, true));
+    CHECK(openUser.targetSlot == 128 && openUser.enabled);
+    CHECK(updateEditRowState(openUser, 128, 128, true));
+    CHECK(openUser.targetSlot == 128 && !openUser.enabled);
+
+    // 3. Undo / remap unavailable: stays disabled even when selecting user slot >= 128, while tracking slot.
+    EditRowState noUndo{ true, -1, false };
+    CHECK(!updateEditRowState(noUndo, 128, 130, false));
+    CHECK(noUndo.targetSlot == 128 && !noUndo.enabled);
+
+    // 4. Entry 1 (Colorize, no white frame): stays disabled and targetSlot stays -1 regardless of observed slot.
+    EditRowState entry1{ false, -1, false };
+    CHECK(!updateEditRowState(entry1, 0, 130, true));
+    CHECK(entry1.targetSlot == -1 && !entry1.enabled);
+    CHECK(!updateEditRowState(entry1, 128, 130, true));
+    CHECK(entry1.targetSlot == -1 && !entry1.enabled);
+    CHECK(!updateEditRowState(entry1, 129, 130, true));
+    CHECK(entry1.targetSlot == -1 && !entry1.enabled);
+    // Defensive: if entry1 somehow started enabled, updateEditRowState forces it false and reports change.
+    entry1.enabled = true;
+    CHECK(updateEditRowState(entry1, 128, 130, true));
+    CHECK(entry1.targetSlot == -1 && !entry1.enabled);
+}
+
+void testPickerFollowSwatchAndHelpers()
+{
+    using namespace custom::logic;
+
+    // 1. resetFromSwatch after a Hex edit with pending echo clears edit state cleanly.
+    PickerEditState st;
+    st.seed(0xFF909FB0u, 210, 18, 69);
+    uint32_t writeArgb = 0;
+    bool needsWrite = false;
+    CHECK(st.onHexInput("#FF3300", writeArgb, needsWrite) == HexInputResult::Updated && needsWrite);
+    st.markOwnModelWrite(0xFFFF3300u);
+    CHECK(st.lastEdit == EditSource::Hex && st.ownWritePending);
+
+    // User clicks swatch #2BCF43 while popup stays open.
+    st.resetFromSwatch(0xFF2BCF43u, 129, 79, 81);
+    CHECK(st.lastEdit == EditSource::None);
+    CHECK(!st.ownWritePending);
+    CHECK(st.hexArgb == 0);
+    uint32_t out = 0xDEADBEEFu;
+    // Untouched OK / Replace acts as Cancel (no change, no Edit History step).
+    CHECK(!st.resolveApplyColor(true, 0xFF2BCF43u, out) && out == 0xDEADBEEFu);
+
+    // Next 30 ms poll of the followed swatch colour produces no change and keeps state untouched.
+    std::string hexOut;
+    CHECK(!st.onModelPolled(0xFF2BCF43u, 129, 79, 81, hexOut));
+    CHECK(st.lastEdit == EditSource::None);
+
+    // Focus/blur or retyping the newly followed swatch's hex stays untouched.
+    CHECK(st.onHexInput("#2BCF43", writeArgb, needsWrite) == HexInputResult::Unchanged && !needsWrite);
+    CHECK(st.lastEdit == EditSource::None);
+    CHECK(!st.resolveApplyColor(true, 0xFF2BCF43u, out));
+
+    // User now drags picker to adjust the followed swatch -> EditSource::Picker, ready for Replace/OK.
+    CHECK(st.onModelPolled(0xFF2BCFCFu, 180, 79, 81, hexOut));
+    CHECK(hexOut == "#2BCFCF" && st.lastEdit == EditSource::Picker);
+    CHECK(st.resolveApplyColor(true, 0xFF2BCFCFu, out) && out == 0xFF2BCFCFu);
+
+    // User clicks another swatch (or Default) -> resets back to untouched from the new colour.
+    st.resetFromSwatch(0xFFD9A822u, 44, 84, 85);
+    CHECK(st.lastEdit == EditSource::None);
+    CHECK(!st.resolveApplyColor(true, 0xFFD9A822u, out));
+    // Typing a different hex after following updates normally.
+    CHECK(st.onHexInput("#112233", writeArgb, needsWrite) == HexInputResult::Updated &&
+          writeArgb == 0xFF112233u && needsWrite);
+    CHECK(st.resolveApplyColor(true, 0xFFD9A822u, out) && out == 0xFF112233u);
+
+    // 2. Entry 1 ivSetMax deferred echo suppression.
+    bool suppress = false;
+    CHECK(!shouldIgnoreDeferredMaxEcho(suppress, 5, 5));
+    CHECK(!suppress);
+
+    suppress = true;
+    CHECK(shouldIgnoreDeferredMaxEcho(suppress, 5, 5));   // expected echo swallowed once
+    CHECK(!suppress);
+    CHECK(!shouldIgnoreDeferredMaxEcho(suppress, 5, 5));  // subsequent notification not swallowed
+
+    suppress = true;
+    CHECK(!shouldIgnoreDeferredMaxEcho(suppress, 5, 129)); // real click to another slot before idle
+    CHECK(!suppress);
+
+    // 3. Palette count change tracker for Undo/Redo while popup stays open.
+    int32_t lastCount = -1;
+    CHECK(!paletteCountChanged(lastCount, -1) && lastCount == -1);
+    CHECK(!paletteCountChanged(lastCount, 129) && lastCount == 129); // initial seed
+    CHECK(!paletteCountChanged(lastCount, 129) && lastCount == 129); // unchanged
+    CHECK(!paletteCountChanged(lastCount, -1) && lastCount == 129);  // transient read error ignored
+
+    EditRowState row{ true, 128, true };
+    CHECK(paletteCountChanged(lastCount, 128) && lastCount == 128);  // shrunk (e.g. Undo)
+    CHECK(updateEditRowState(row, 128, lastCount, true));
+    CHECK(!row.enabled);
+
+    CHECK(paletteCountChanged(lastCount, 129) && lastCount == 129);  // grew back (e.g. Redo)
+    CHECK(updateEditRowState(row, 128, lastCount, true));
+    CHECK(row.enabled);
+
+    // 4. useDefault deferred kChanged filter (PushSwitch sets 1 then 0 before idle delivery).
+    bool wasActive = true;
+    // Active button clicked -> deferred delivery arrives with val=0, active still true -> trigger!
+    CHECK(shouldTriggerUseDefaultReset(wasActive, true, 0) && wasActive);
+    // Repeated click while already default -> still triggers!
+    CHECK(shouldTriggerUseDefaultReset(wasActive, true, 0) && wasActive);
+    // Non-zero press value (if ever delivered before release) -> triggers and updates active.
+    CHECK(shouldTriggerUseDefaultReset(wasActive, true, 1) && wasActive);
+    // IValue::setActive(false) (e.g. Entry 1 empty selection) -> active flipped -> ignored!
+    CHECK(!shouldTriggerUseDefaultReset(wasActive, false, 0) && !wasActive);
+    // Stray notification while button is disabled -> ignored!
+    CHECK(!shouldTriggerUseDefaultReset(wasActive, false, 0) && !wasActive);
+    // IValue::setActive(true) (selection restored) -> active flipped -> ignored!
+    CHECK(!shouldTriggerUseDefaultReset(wasActive, true, 0) && wasActive);
+    // Next real click after re-enable -> triggers again!
+    CHECK(shouldTriggerUseDefaultReset(wasActive, true, 0) && wasActive);
+
+    // 5. DIP rect intersection, containment, and client-pixel -> DIP conversion for swatch hit-testing.
+    const DipRect winRect{ 0, 0, 530, 591 };
+    const DipRect cell0{ 12, 32, 37, 57 };
+    const DipRect clipCell = intersectRect(winRect, cell0);
+    CHECK(clipCell.left == 12 && clipCell.top == 32 && clipCell.right == 37 && clipCell.bottom == 57);
+    CHECK(rectContains(clipCell, 12, 32));
+    CHECK(rectContains(clipCell, 36, 56));
+    CHECK(!rectContains(clipCell, 37, 32)); // half-open right edge
+    CHECK(!rectContains(clipCell, 12, 57)); // half-open bottom edge
+    CHECK(!rectContains(clipCell, 11, 32));
+
+    // Scrolled-off cell clipped against scroll viewport produces empty rect and never matches.
+    const DipRect viewport{ 10, 30, 210, 505 };
+    const DipRect scrolledOut{ 10, -70, 210, -45 };
+    const DipRect clippedOut = intersectRect(viewport, scrolledOut);
+    CHECK(!rectContains(clippedOut, 50, -55));
+    CHECK(!rectContains(clippedOut, 50, 35));
+
+    // Partially scrolled cell matches only within visible intersection.
+    const DipRect partial{ 10, 20, 210, 45 };
+    const DipRect clippedPartial = intersectRect(viewport, partial);
+    CHECK(clippedPartial.top == 30 && clippedPartial.bottom == 45);
+    CHECK(!rectContains(clippedPartial, 50, 25));
+    CHECK(rectContains(clippedPartial, 50, 35));
+
+    // Client px -> DIP scaling (125% DPI example from live probe: 662x738 -> 530x591).
+    int32_t dx = -1, dy = -1;
+    CHECK(clientPxToDip(30, 55, 662, 738, 530, 591, dx, dy) && dx == 24 && dy == 44);
+    CHECK(rectContains(clipCell, dx, dy));
+    // Zero / invalid dimensions fail closed.
+    CHECK(!clientPxToDip(30, 55, 0, 738, 530, 591, dx, dy));
+    CHECK(!clientPxToDip(30, 55, 662, 0, 530, 591, dx, dy));
+    CHECK(!clientPxToDip(30, 55, 662, 738, 0, 591, dx, dy));
+    CHECK(!clientPxToDip(30, 55, 662, 738, 530, -1, dx, dy));
+}
+
 } // namespace
 
 int main()
@@ -301,6 +491,8 @@ int main()
     testPaletteSlotDecision();
     testNameTruncationAndIdentityChecks();
     testDeleteReplaceHelpers();
+    testEditRowFollowSelection();
+    testPickerFollowSwatchAndHelpers();
 
     std::printf("custom-selftest: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

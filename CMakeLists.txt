@@ -13,7 +13,7 @@ cubays_add_mod(custom
     src/picker.cpp
     src/hex.cpp
     src/custom_logic.cpp
-  LIBS user32)
+  LIBS user32 comctl32)
 
 # Pure-logic unit tests (no Cubase): built and executed on every build; any failure fails the build.
 add_executable(custom-selftest
