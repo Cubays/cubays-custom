@@ -2,6 +2,20 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 # Changelog
 
+## 0.2.0 - 2026-12-15
+
+Requires Cubays 0.16.3 or later.
+
+### Added
+- Preview picked colours live on selected tracks and events (Colorize / toolbar, track colour, and event colour popups) as you drag the HSV picker or enter a valid Hex value, without modifying the project palette, Edit History, or project dirty state; Cancel, Esc, clicking outside, swatch/Default clicks, selection changes, key commands such as Ctrl+S or Ctrl+Z, switching to another app, errors, or unloading restore every target to its exact previous colour, so a save or undo never acts on preview colours (Add Track keeps the New Color swatch preview)
+- Throttle arrange-view list refreshes when previewing four or more targets together and flush on drag settle so track header bands and the picker stay responsive
+
+### Fixed
+- Show the true default colour instead of the previous track colour in the picker when clicking Default in Project > Colorize while its index is already Default
+- Show the direct colour when opening a colour popup on a track or event that already carries a direct colour attribute
+- Detach colour-popup listeners and window subclasses immediately if the mod faults, and keep the popup window subclass safe across hot reload during nested modal clicks
+- Walk layout-only nodes and verify native visibility flags when hit-testing swatches in both grid and scrolled color-name list modes
+
 ## 0.1.3 - 2026-12-14
 
 ### Changed

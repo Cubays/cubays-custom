@@ -2,7 +2,7 @@
 
 A mod is a folder in `%APPDATA%\Cubays\mods\<id>\`. The folder name must equal `id` in
 `mod.json`. A release is a zip with that one top folder (same rule as Patchbay), installable
-from **Settings > Mods** ("Install .zip"; the Lower Zone **Mods** tab has the same button) or by unpacking it into `mods\`.
+from **Settings > Mods** ("Install .zip"; the **Mods** tab in the Lower Zone shows the same page) or by unpacking it into `mods\`.
 
 > **Security note:** Native mods are unsigned Windows DLLs that execute inside the Cubase process with
 > the user's full permissions (filesystem, registry, network, in-process hooks). Only install mods
@@ -12,6 +12,8 @@ from **Settings > Mods** ("Install .zip"; the Lower Zone **Mods** tab has the sa
 my-mod/
   mod.json
   README.md
+  CHANGELOG.md        what changed per version (Settings > Mods shows it)
+  CHANGELOG.zh-CN.md  the same in Chinese, optional
   my-mod.dll          optional native part
   skin/*.xml          optional skin templates
 ```
@@ -23,6 +25,8 @@ my-mod/
   "id": "my-mod",
   "name": "My Mod",
   "version": "1.0.0",
+  "repo": "your-account/my-mod",
+  "minCubays": "0.2.0",
   "author": "you",
   "description": {
     "en": "One line in English (source language)",
@@ -53,7 +57,10 @@ my-mod/
 
 | key | meaning |
 |---|---|
+| `name` | display name: a plain string (English) or `{ "en": "...", "zh": "..." }`; a missing `zh` falls back to `en` (and an empty name falls back to `id`). Settings > Mods, Lower Zone placeholders and notices show the name for Cubase's UI language. |
 | `description` | one line: a plain string (English) or `{ "en": "...", "zh": "..." }`; a missing `zh` shows `en`. Settings > Mods shows the text for Cubase's UI language. |
+| `repo` | optional `"owner/name"` of the GitHub repository whose releases carry this mod (see *Updates and the changelog*). Without it the update check skips the mod. |
+| `minCubays` | optional minimum Cubays version this mod needs (`"0.3.0"`: the core that has the API the mod calls without a `CU_HOST_HAS_FN` guard). Installing a zip (or an update) that needs a newer core is refused with a message that names both versions; the same check runs for updates found by the update check. Empty = any. |
 | `cubase` | Cubase versions the mod was tested on. `16.0.5` matches Cubase 16.0.5 (file version `16.0.5.<build>`) and nothing else; `16.0.5.174` pins one build. Empty = any. A mismatch keeps the mod off and Settings > Mods says why. |
 | `dll` | native part. The loader runs a **shadow copy** of it (`%LOCALAPPDATA%\Cubays\shadow`), with the mod folder on the DLL search path for its own dependencies. Use `H->modDir` to find your files, never the DLL's own path. |
 | `skin` | XML files merged into Cubase's live skin before mods start. Use unique template names (prefix with your id); existing templates are not replaced. |
@@ -68,6 +75,46 @@ The id `cubays` is reserved. Enable/disable state and per-mod zone placement liv
 `%APPDATA%\Cubays\mods.json` (`{"disabled": ["id"], "zones": {"id": "right"}}`), written by
 **Settings > Mods** (and the Lower Zone Mods tab). Toggling a mod or switching its Location there applies live without
 restarting Cubase.
+
+**Mods tab.** Cubays' own **Mods** tab is a Lower Zone tab of its own (beside MixConsole) showing the same page as
+Settings > Mods, with its own search. **Settings > Mods > Cubays > Mods tab** puts it in the Lower Zone (default) or
+hides it; Settings > Mods is always there. The choice is stored in `%APPDATA%\Cubays\cubays.json`
+(`{"modsTab": "lower" | "hidden"}`) and applies at once.
+
+**Uninstall.** Each mod's expanded row has **Uninstall…**. It asks first (Cancel is the default), then, when the mod
+has per-project data, whether to delete that too (cleared for every project before the mod unloads, so it still gets
+`CU_EVENT_PROJECT_DATA_CLEARED`), then, when `settings\<id>.json` exists, whether to delete the mod's settings (kept,
+a reinstall starts with them). A mod without hooks or code patches is unloaded and its folder is removed at once,
+together with an update staged in `mods\.staging\<id>`. A mod with hooks or patches keeps running until Cubase
+restarts: it goes on `"disabled"` and `"uninstall"` in `mods.json`, the Restart needed popup says so, and its folder
+is removed at the next start, before anything loads. A folder with a file in use is handled the same way. Switching
+such a mod on again before the restart keeps it. Key commands a removed mod declared stay in Cubase until it
+restarts.
+
+## Updates and the changelog
+
+**Update check.** **Settings > Mods > Check for updates** asks GitHub whether Cubays and every mod with a `repo` has a newer
+release; Cubays also does this once a day at most, in the background, when Cubase starts (**Settings > Mods > Cubays >
+Check for updates automatically**, on by default; never in safe mode). The answer shows on the page and, for the automatic
+check, for about five seconds at the lower right. Nothing is installed by itself: a mod with an update shows
+**Install Update** in its row. A mod that is uninstalled and waiting for the restart is offered nothing.
+
+A release of a mod is a GitHub release whose tag is its version (`v1.2.0` or `1.2.0`) with two assets: the zip
+`<id>-<version>.zip` (the same zip "Install .zip" takes) and `<id>-<version>.zip.sha256` (`sha256sum` format:
+`<digest>  <zip name>`). The download is checked against the `.sha256` before anything is installed; a release without it
+cannot be installed from the page. The zip goes through the normal install path: the mod must be the one that asked, it
+must run on this core (`minCubays`), a mod the user switched off stays off, and one that cannot reload applies at the next
+Cubase restart. `tools/publish_mod.py <id> --zip <dist>` writes the zip and its `.sha256` and refuses a zip without the
+CHANGELOG files. Cubays itself updates through its setup (`Cubays-Setup-<version>.exe` and `.sha256`): **Install Update**
+downloads it, checks it and starts it, and the setup asks for Cubase to be closed; the page says "Setup started" until Cubase has been restarted (a cancelled setup is offered again by **Check for updates**).
+
+**Changelog.** **Changelog** in a mod's row (and in the **Cubays** section for the core) shows what changed in each version,
+newest first, in Cubase's language: `CHANGELOG.zh-CN.md` when Cubase is Chinese and the file is there, else `CHANGELOG.md`.
+Both live in the mod folder and ship in the zip. The format is [Keep a Changelog](https://keepachangelog.com): a
+`## <version> - <date>` heading per release, `### Added` / `### Changed` / `### Fixed` / `### Removed` groups, one line per
+entry; `## Unreleased` is not shown. It shows the latest three installed versions (nothing newer than the installed one;
+**Show all versions** adds the rest) and, while an update is available, the new versions on top, marked as not installed, taken from the CHANGELOG file the release's tag has in
+its repository (the release text on GitHub when the repository has none).
 
 ## Settings page
 
@@ -266,7 +313,7 @@ else
 - **Per-mod Location choice:** Any mod supporting more than one zone automatically gets a **Location** selector under its row in **Settings > Mods**, listing only the zones it declared (`Lower Zone` / `Right Zone` / `Left Zone` / `Channel`, in that order; the Channel column only where this Cubase build has it). Single-zone mods show no selector. Switching Location moves the mod's tab live and persists in `%APPDATA%\Cubays\mods.json`. A Cubays before 0.6.0 does not know `Left Zone` / `Channel`: it shows such a mod in a zone it has, and drops `left` / `channel` from `mods.json` (and `leftZone` / `channelZone` from `tabs.json`) when it saves them.
 - **Right Zone sizing:** Right Zone's usable canvas width in Cubase 16 starts at ~225 DIPs (icon-only tab bar up to ~320 DIPs, full text from ~330 DIPs; typical expanded width ~385 DIPs). Design Right Zone layouts to stay usable at 225 DIPs and adapt cleanly via `canvasBounds(c)` and `canvasZone(c)`.
 - **Left Zone sizing:** the Inspector column is 178-395 DIPs wide (Cubase's default 183) and the Channel column 80-160 DIPs; both are full height (about 590 DIPs of canvas below the strip on a 1080-line screen at 125 %). Lay out at 178 / 80 DIPs. Cubase's Left Zone tab strips have no icon-only mode: at narrow widths it shortens the labels, its own and the `Cubays` tab's (e.g. `Cu...`), until the user widens the column.
-- **Left Zone focus and keys:** both Left Zone columns are `no-default-focus` zones: clicking them never moves Cubase's white zone frame there (same for Cubase's own Inspector). Keys reach a canvas's `key` callback, and returning 1 keeps them from Cubase's key commands, while Cubase hands them to the tab's view (its own window has the focus). Every zone, as in Cubase's own panels: a click in a panel does not stop keys bound to Cubase key commands from reaching Cubase (Space starts the transport); only a text field being edited takes them. Once the canvas's own window has the Win32 focus (after a click in it), Cubase runs a bound key's command before the canvas sees the press. A mod that needs typing uses a native text field (a `"text"` setting on Settings > Mods, Cubase's own field) or a native child view with an `Edit` control (`CuChildView`, or a floating window: see *Keys* under the floating window), not raw keys on the canvas.
+- **Left Zone focus and keys:** both Left Zone columns are `no-default-focus` zones: clicking them never moves Cubase's white zone frame there (same for Cubase's own Inspector). Keys reach a canvas's `key` callback, and returning 1 keeps them from Cubase's key commands, while Cubase hands them to the tab's view (its own window has the focus). Every zone, as in Cubase's own panels: a click in a panel does not stop keys bound to Cubase key commands from reaching Cubase (Space starts the transport); only a text field being edited takes them. Once the canvas's own window has the Win32 focus (after a click in it), Cubase runs a bound key's command before the canvas sees the press. A mod that draws its own text field turns on the core's text input while the field shows its caret (`canvasTextInput`, Cubays 0.19.0: see *Text input* below); otherwise it uses a native text field (a `"text"` setting on Settings > Mods, Cubase's own field) or a native child view with an `Edit` control (`CuChildView`, or a floating window: see *Keys* under the floating window).
 
 Every project window that shows the tab gets its own canvas from the same class. Keep per-window
 state with `canvasSetData(c, ptr)` in `created` and free it in `destroyed`.
@@ -338,13 +385,14 @@ always real Cubase tabs. The canvas is a child surface hosted like a plugin view
 Callbacks: `paint`, `resized`, `mouse` (MOVE carries the held buttons; `CU_MOUSE_CAPTURE_LOST`
 means a drag was interrupted), `key` (Windows VK codes + UTF-32 text; return 1 to consume: the
 core does not hand that key on as a Cubase key command. Keys bound to Cubase key commands still go to
-Cubase as in Cubase's own panels, so `key` is not for typing text: see *Left Zone focus and keys* above),
+Cubase as in Cubase's own panels, so for typing text turn on *Text input* below: see also *Left Zone focus and keys* above),
 `focus`, `timer` (~30 Hz while the tab is shown), `created`,
 `detached`, `destroyed`.
 
 **Callback & event-delivery contract:**
 - **Deferred (never re-entrant):** `CU_EVENT_PROJECT_CHANGED`, `CU_EVENT_ACTIVE_TRACK_CHANGED`,
-  `CU_EVENT_INSERTS_CHANGED`, `CU_EVENT_INSERT_TOPBAR_CHANGED`, and `postToUi` tasks never run
+  `CU_EVENT_INSERTS_CHANGED`, `CU_EVENT_INSERT_TOPBAR_CHANGED`, `CU_EVENT_PARAMS_CHANGED`, and
+  `postToUi` tasks never run
   synchronously inside a host call (`activeTrack`, `paramGet`, `setInsertActive`, `embedOpen`,
   `insertTopbarState`, ...) or while any mod callback (`paint`, `mouse`, `key`, `timer`, `onEvent`,
   `onEmbed`, `onVisibility`, ...) is on the stack. Pending model changes coalesce and fire on the UI
@@ -356,6 +404,31 @@ Cubase as in Cubase's own panels, so `key` is not for typing text: see *Left Zon
   objects. When calling APIs that can trigger synchronous teardown (`embedOpen`, `embedClose`,
   `embedSetBounds`, `zoneHeightRelease`, modal menus), snapshot your view/embed containers and
   re-check view liveness afterward.
+
+- **Text input (Cubays 0.19.0, check `CU_HOST_HAS_FN(H, canvasTextInput)`):**
+  `canvasTextInput(c, on, caretDip)` lets a text field the mod draws on a docked canvas (zone tab, track Inspector
+  section) take typing that Cubase would otherwise run as key commands (`e` opening Channel Settings, Space starting
+  playback). Call it with `on = 1` when the field gets its caret (a click in it) and again whenever the caret moves,
+  with `caretDip` the caret's rect in canvas DIPs (x at the caret, y / h the line; `NULL` keeps the last one); call it
+  with `on = 0` when the field is left by the mod's own rules (Enter, Esc, Tab, a click elsewhere in the canvas).
+  Returns 1 while input is on for `c`.
+  - **Keys and text** keep arriving through the class's `key` callback (`vkey` presses, then `ch` text, surrogate pairs
+    joined; IME results arrive as committed `ch` text once, never the composition). Return 0 for a key the field does
+    not use: if it types no text (Ctrl+S, F-keys, an unused arrow) it goes on to Cubase as a key command; Alt+letter
+    (Cubase's menus) never reaches `key` and always goes on. A press that types text stays the field's even when
+    `key` returns 0 for it, while input is on.
+  - **The core ends input itself** on a click anywhere else in Cubase's window (also on views that never take the
+    focus), when another window takes the focus, when Cubase is deactivated or a modal dialog or a menu opens, when the
+    canvas is hidden or detached (tab, zone or project switch), before the mod is unloaded or reloaded, and at shutdown; it then
+    calls the class's `focus(c, 0)` (not for the mod's own `on = 0`), so clear the field's caret there. Clicks in the
+    canvas itself are the mod's: input stays on until the mod ends it. When input ends, the keyboard focus goes back
+    to the canvas (the mod's own end) or to Cubase's window, never taking the foreground from another app; every
+    Cubase shortcut works again at once.
+  - **Not needed / refused:** a window canvas or popup already gets every key (returns 0); a hidden canvas, a Cubase
+    window that is not the active one, or a call off the UI thread return 0 and nothing changes. On an older core
+    (`CU_HOST_HAS_FN` false) keep the old behaviour: keys bound in Cubase reach Cubase.
+  - The core does it with a hidden window of class `Edit` (Cubase's key pre-dispatch leaves focused `Edit` windows
+    alone) that it owns and ends on every exit path; the mod sets no Windows hook, subclass or exception handler.
 
 - **Canvas tooltips & Cubase localization (check `CU_HOST_HAS_FN`):**
   - `canvasSetTooltip(c, utf8, anchorDip)`: sets or clears (`NULL` / `""`) the hover tooltip for
@@ -509,6 +582,15 @@ or `CU_EVENT_PROJECT_CHANGED`. Model calls fall into two classes:
   `0`, `0.0`, `""`, `-1` or `NULL`, once the target is gone, even before its event arrives. An
   unloaded plug-in has no controller: `paramCount` is `0` and `insertEditController` `NULL` until it
   is loaded again; `CU_EVENT_INSERTS_CHANGED` fires for both.
+- **Parameter list changes (`CU_EVENT_PARAMS_CHANGED`, Cubays 0.18.0):** deferred and **opt-in**.
+  Fired when a live insert on the active or a watched track calls VST3
+  `IComponentHandler::restartComponent` with `kReloadComponent`, `kParamTitlesChanged`, or
+  `kParamIDMappingChanged` (non-live or unwatched effects are dropped; bursts are coalesced over
+  a ~100 ms window so a spamming plug-in cannot flood mods). Sent only to mods that have called
+  `paramInfo(insert, CU_PARAM_GENERATION, NULL)`, which returns a positive monotonic per-insert
+  generation (or `-1` if the insert is not live or on cores older than `0.18.0`). Save that
+  generation when you load an insert's parameters; on `CU_EVENT_PARAMS_CHANGED`, compare it again
+  and re-query `paramCount` / `paramInfo` only for the inserts whose generation advanced.
 
 #### Every track (Cubays 0.7.0)
 

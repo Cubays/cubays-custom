@@ -2,12 +2,13 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Embeds Cubase's colour picker, hex input, and custom-slot delete/replace into colour popups.
+Embeds Cubase's colour picker, live preview, hex input, and custom-slot delete/replace into colour popups.
 
 ## What it does
 
 Custom extends Cubase's colour popups across four entry points — **Project > Colorize** (`Alt+Shift+C`) and the toolbar colour button, the **track colour** popup (track header, Channel Settings, Inspector, MixConsole), the **event colour** popup (Color tool modifier-click), and the **Add Track** colour selector — by placing Cubase's own HSV colour picker, a **Hex** input field, and **OK / Cancel** buttons beside the swatch grid or name list. The Project Logical Editor colour filter popup stays unchanged.
 
+- **Live preview:** while **Project > Colorize**, the toolbar colour popup, **track colour**, or **event colour** is open, dragging the HSV picker or typing a valid Hex colour previews live on the target tracks and events (arrange view, track header band, MixConsole, Inspector, Channel Settings) without changing the project palette, Edit History, or project modified flag. Pressing **Cancel**, **Esc**, clicking outside, clicking a swatch or **Default**, switching selection, using a key command (such as `Ctrl+S` or `Ctrl+Z`), switching to another app, or unloading Custom restores every target to its exact previous colour, so a save or undo never acts on preview colours. **Add Track** keeps the picker's **New Color** swatch as its preview.
 - **Two-way sync & swatch following:** dragging the hue bar, SV square, or editing H/S/V updates the **Hex** field; typing a valid `#RRGGBB` or `RRGGBB` updates the picker and its **New Color** swatch at once. Clicking another swatch or **Default** while a popup stays open updates **Current Color**, **New Color**, the HSV picker, and **Hex** to that colour and resets the edit state so you can tweak it and click **Replace** or **OK** directly.
 - **Exact palette slots:** pressing **OK** (or **Enter** in the **Hex** field) after editing reuses an existing project palette slot matching that ARGB (or `#RRGGBB` name), or appends a new uppercase `#RRGGBB` slot and applies it through Cubase's own colour command. Pressing **OK** without editing acts as **Cancel** (no change, no Edit History entry).
 - **Delete / Replace custom slots:** a **Delete / Replace** row is always shown below **OK / Cancel** so popup height stays consistent. Both buttons are enabled only when Cubase highlights a white-framed slot added after the 128 presets (**track colour**, **event colour**, and **Add Track**), and disabled (greyed out) on preset slots, uncoloured targets, and **Project > Colorize** (which draws no white frame). **Replace** updates that slot in place so every track and event using it follows; **Delete** removes the slot, resets its users to default, and shifts later slot indices. Both record into Cubase's Project Edit History (`Ctrl+Z` / `Ctrl+Shift+Z`).
@@ -15,9 +16,9 @@ Custom extends Cubase's colour popups across four entry points — **Project > C
 
 ## Install
 
-Requirements: **Cubase 16.0.5** (licensed copy; Cubays and Custom are not affiliated with Steinberg) and **Cubays 0.16.0** or later.
+Requirements: **Cubase 16.0.5** (licensed copy; Cubays and Custom are not affiliated with Steinberg) and **Cubays 0.16.3** or later.
 
-1. Open Cubase **Settings > Mods** (or the Lower Zone **Mods** tab) and click **Install .zip**, then pick `custom-0.1.3.zip`.
+1. Open Cubase **Settings > Mods** (or the Lower Zone **Mods** tab) and click **Install .zip**, then pick `custom-0.2.0.zip`.
 2. Or unpack the `custom` folder into `%APPDATA%\Cubays\mods\custom\`.
 
 Custom installs no inline hooks, so enabling, disabling, or updating it hot-reloads without restarting Cubase.
@@ -34,6 +35,11 @@ None.
 
 ## Limits
 
+- Live preview uses Cubase's per-target direct colour attribute during the drag; Chord tracks (and Time Scale tracks) ignore that attribute in Cubase and stay in their default colour while dragging, then apply normally on **OK**.
+- A preview shows only while you work in the popup: after a click elsewhere, a key command or a switch to another app, a change made in the popup (for example with the mouse wheel) previews again only after you click or type in the popup. **OK** applies it either way.
+- Live preview runs in the active project only; a colour popup opened in the window of an inactive project applies on **OK** as usual but does not preview.
+- A Cubase auto-save that runs while a preview shows (for example with **Project > Colorize** left open after a drag) can write the preview colours into its backup file; the project file itself is saved only after the preview is restored.
+- When previewing four or more tracks or events at once, arrange-view list refreshes are throttled during the drag (and flushed when the drag pauses) so the picker and track header bands stay responsive.
 - Dragging the picker uses Cubase's integer HSV model (`H 0..359`, `S/V 0..100`); type in **Hex** for exact 8-bit RGB values.
 - Only `#RRGGBB` and `RRGGBB` hex formats are accepted (`#RGB` and `#AARRGGBB` are rejected).
 - Appending a new slot via **OK** is not undoable (matching Cubase's own `+` button in Settings > Project Colors Setup); undoing the apply leaves the slot in the project palette.
@@ -60,6 +66,6 @@ cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
 ```
 
-The staged mod folder (`mod.json`, `custom.dll`) and `custom-0.1.3.zip` come out in `dist\`. To install, copy
+The staged mod folder (`mod.json`, `custom.dll`, `CHANGELOG.md`, `CHANGELOG.zh-CN.md`) and `custom-0.2.0.zip` come out in `dist\`. To install, copy
 `dist\custom` to `%APPDATA%\Cubays\mods\custom`, or use Cubays' "Install .zip". The mod is built against the Cubays mod
 SDK in `sdk/` (MIT); `sdk/CUBAYS_VERSION` names the Cubays version that copy came from. The guide for mod authors is `sdk/docs/MODS.md`.

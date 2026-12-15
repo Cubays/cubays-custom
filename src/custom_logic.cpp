@@ -189,6 +189,184 @@ bool clientPxToDip(int32_t pxX, int32_t pxY, int32_t clientW, int32_t clientH,
     return true;
 }
 
+DipRect computeNodeViewport(int32_t parentOrigX, int32_t parentOrigY,
+                            const int32_t frame[4], const int32_t bounds[4],
+                            const DipRect& parentClip,
+                            int32_t& outChildOrigX, int32_t& outChildOrigY)
+{
+    const int32_t vpLeft = parentOrigX + frame[0];
+    const int32_t vpTop = parentOrigY + frame[1];
+    const DipRect vpRect{
+        vpLeft,
+        vpTop,
+        vpLeft + (frame[2] - frame[0]),
+        vpTop + (frame[3] - frame[1]),
+    };
+    outChildOrigX = vpLeft + bounds[0];
+    outChildOrigY = vpTop + bounds[1];
+    return intersectRect(parentClip, vpRect);
+}
+
+bool PreviewState::supportsEntry(bool entrySupportsPreview, bool previewSymsReady)
+{
+    return entrySupportsPreview && previewSymsReady;
+}
+
+PreviewAction PreviewState::onColorEdited(bool entrySupportsPreview, bool previewSymsReady,
+                                          uint32_t argb, uint64_t nowMs,
+                                          const PreviewPolicy& policy)
+{
+    if (!supportsEntry(entrySupportsPreview, previewSymsReady)) return PreviewAction::None;
+    const uint32_t opaque = argb | 0xFF000000u;
+    if (!active) {
+        return PreviewAction::Begin;
+    }
+    if (opaque == currentArgb) {
+        return PreviewAction::None;
+    }
+
+    currentArgb = opaque;
+    ++totalTicks;
+    const bool manyTargets = (targetCount >= policy.manyTargetThreshold);
+    const bool intervalElapsed = (nowMs >= lastListNotifyMs) &&
+                                 (nowMs - lastListNotifyMs >= policy.listNotifyIntervalMs);
+    if (!manyTargets || intervalElapsed) {
+        listNotifyPending = false;
+        lastListNotifyMs = nowMs;
+        ++fullNotifyTicks;
+        return PreviewAction::TickFull;
+    }
+
+    listNotifyPending = true;
+    ++fastOnlyTicks;
+    return PreviewAction::TickFastOnly;
+}
+
+void PreviewState::onBeginResult(bool succeeded, size_t leafCount, uint32_t argb, uint64_t nowMs)
+{
+    if (!succeeded || leafCount == 0) {
+        active = false;
+        listNotifyPending = false;
+        currentArgb = 0;
+        targetCount = 0;
+        lastListNotifyMs = 0;
+        return;
+    }
+    active = true;
+    listNotifyPending = false;
+    currentArgb = argb | 0xFF000000u;
+    targetCount = leafCount;
+    lastListNotifyMs = nowMs;
+    totalTicks = 0;
+    fullNotifyTicks = 0;
+    fastOnlyTicks = 0;
+}
+
+PreviewAction PreviewState::onIdlePoll(uint64_t nowMs, const PreviewPolicy&)
+{
+    if (!active || !listNotifyPending) return PreviewAction::None;
+    (void)nowMs;
+    return PreviewAction::FlushDeferred;
+}
+
+void PreviewState::markListNotified(uint64_t nowMs)
+{
+    listNotifyPending = false;
+    lastListNotifyMs = nowMs;
+}
+
+PreviewAction PreviewState::requestRestore()
+{
+    if (!active) return PreviewAction::None;
+    active = false;
+    listNotifyPending = false;
+    currentArgb = 0;
+    targetCount = 0;
+    lastListNotifyMs = 0;
+    return PreviewAction::Restore;
+}
+
+bool PreviewState::shouldIgnoreColorIndexDep() const
+{
+    return active;
+}
+
+void RestoreEchoGuard::arm(int32_t restoredValue, uint32_t restoredArgb)
+{
+    armed = true;
+    value = restoredValue;
+    argb = restoredArgb;
+}
+
+bool RestoreEchoGuard::consume(int32_t observedValue, uint32_t observedArgb)
+{
+    if (!armed) return false;
+    if (observedValue != value || observedArgb != argb) {
+        armed = false;
+        return false;
+    }
+    return true;
+}
+
+void PreviewEngagement::onInput(PreviewInputKind kind, bool targetInPopup, bool isModifierKey, bool endsPreview)
+{
+    if (kind == PreviewInputKind::Other) return;
+    if (kind == PreviewInputKind::KeyDown && isModifierKey) return;
+    if (endsPreview) {
+        engaged = false;
+    } else if (targetInPopup) {
+        engaged = true;
+    }
+}
+
+size_t parseBytePattern(const char* pattern, uint8_t* bytes, uint8_t* mask, size_t cap)
+{
+    if (!pattern || !bytes || !mask) return 0;
+    auto hexNibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        return -1;
+    };
+    size_t len = 0;
+    const char* s = pattern;
+    while (*s && len < cap) {
+        while (*s == ' ' || *s == '\t') ++s;
+        if (!*s) break;
+        if (*s == '?') {
+            bytes[len] = 0;
+            mask[len] = 0;
+            ++len;
+            while (*s && *s != ' ' && *s != '\t') ++s;
+        } else {
+            const int hi = hexNibble(s[0]);
+            const int lo = s[1] ? hexNibble(s[1]) : -1;
+            if (hi < 0 || lo < 0) return 0;
+            bytes[len] = static_cast<uint8_t>((hi << 4) | lo);
+            mask[len] = 1;
+            ++len;
+            s += 2;
+        }
+    }
+    return len;
+}
+
+bool previewInputEndsPreview(PreviewInputKind kind, bool popupKnown, bool targetInPopup,
+                             bool targetIsChild, bool isModifierKey, bool ctrlOrAltDown)
+{
+    switch (kind) {
+    case PreviewInputKind::KeyDown:
+        if (isModifierKey) return false;
+        if (ctrlOrAltDown) return true;
+        if (popupKnown && targetInPopup && targetIsChild) return false;
+        return true;
+    case PreviewInputKind::ButtonDown:
+        return popupKnown && !targetInPopup;
+    default:
+        return false;
+    }
+}
+
 int32_t remapIndexAfterDelete(int32_t oldIdx, int32_t deletedSlot)
 {
     if (deletedSlot < 0 || oldIdx < 0) return oldIdx;

@@ -5,7 +5,7 @@
 #
 # Reads mod.json next to the calling CMakeLists.txt ("id", "version", optional "dll" / "cubase"),
 # builds <id>.dll with the same ABI settings the loader uses, and stages
-#   ${CUBAYS_MODS_DIST}/<id>/            mod.json, <dll>, README.md, skin/ (if present)
+#   ${CUBAYS_MODS_DIST}/<id>/            mod.json, <dll>, README.md, CHANGELOG.md, CHANGELOG.zh-CN.md, skin/ (if present)
 #   ${CUBAYS_MODS_DIST}/<id>-<ver>.zip   the same folder zipped, ready for "Install .zip"
 # CUBAYS_MODS_DIST defaults to <top-level source dir>/dist.
 
@@ -129,12 +129,18 @@ function(cubays_add_mod id)
   target_compile_options(${id} PRIVATE /utf-8 /W3 /permissive- /Z7)
   target_link_options(${id} PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 
-  # The staged files are link inputs too: editing only mod.json / README.md / skin relinks the DLL
+  # The staged files are link inputs too: editing only mod.json / README.md / a CHANGELOG / skin relinks the DLL
   # as well, so the DLL, its staged copy and the zip always come from the same sources.
   file(GLOB_RECURSE staged CONFIGURE_DEPENDS LIST_DIRECTORIES false "${dir}/skin/*")
   if(EXISTS "${dir}/README.md")
     list(APPEND staged "${dir}/README.md")
   endif()
+  # The changelogs travel with the mod: Settings > Mods shows them (core 1.0.0), the release zip must carry both.
+  foreach(_cl CHANGELOG.md CHANGELOG.zh-CN.md)
+    if(EXISTS "${dir}/${_cl}")
+      list(APPEND staged "${dir}/${_cl}")
+    endif()
+  endforeach()
   set_property(TARGET ${id} APPEND PROPERTY LINK_DEPENDS "${dir}/mod.json" ${staged})
 
   set(out "${CUBAYS_MODS_DIST}/${id}")
@@ -169,6 +175,11 @@ function(cubays_add_mod id)
   if(EXISTS "${dir}/README.md")
     list(APPEND cmds COMMAND ${CMAKE_COMMAND} -E copy "${dir}/README.md" "${out}/")
   endif()
+  foreach(_cl CHANGELOG.md CHANGELOG.zh-CN.md)
+    if(EXISTS "${dir}/${_cl}")
+      list(APPEND cmds COMMAND ${CMAKE_COMMAND} -E copy "${dir}/${_cl}" "${out}/")
+    endif()
+  endforeach()
   if(IS_DIRECTORY "${dir}/skin")
     list(APPEND cmds COMMAND ${CMAKE_COMMAND} -E copy_directory "${dir}/skin" "${out}/skin")
   endif()
@@ -181,7 +192,7 @@ function(cubays_add_mod id)
     COMMAND ${CMAKE_COMMAND} -E chdir "${CUBAYS_MODS_DIST}"
             ${CMAKE_COMMAND} -E tar cf "${CUBAYS_MODS_DIST}/${id}-${ver}.zip" --format=zip "${id}")
   # A target of its own (not POST_BUILD of the DLL): it runs on every build, so a change to mod.json,
-  # README.md or skin/ alone is staged too. build-mod.ps1 -Mod builds both ${id} and ${id}-stage.
+  # README.md, a CHANGELOG or skin/ alone is staged too. build-mod.ps1 -Mod builds both ${id} and ${id}-stage.
   add_custom_target(${id}-stage ALL ${cmds} COMMENT "Staging ${id} ${ver}")
   add_dependencies(${id}-stage ${id} ${id}-stage-prep)
 endfunction()
