@@ -7,19 +7,33 @@ if(NOT CUBAYS_ROOT)
 endif()
 include("${CUBAYS_ROOT}/cmake/CubaysMod.cmake")
 
+# The Cubase-free decision units (no SDK, no Cubase, no Windows header): hex, custom_logic, popup_rules, palette_rules,
+# start_color, preview_rules, picker_plan. custom.cpp and picker.cpp are the only files that touch Cubase.
+set(CUSTOM_LOGIC_SOURCES
+  src/hex.cpp
+  src/custom_logic.cpp
+  src/popup_rules.cpp
+  src/palette_rules.cpp
+  src/start_color.cpp
+  src/preview_rules.cpp
+  src/picker_plan.cpp)
+
 cubays_add_mod(custom
   SOURCES
     src/custom.cpp
     src/picker.cpp
-    src/hex.cpp
-    src/custom_logic.cpp
+    ${CUSTOM_LOGIC_SOURCES}
   LIBS user32 comctl32)
 
 # Pure-logic unit tests (no Cubase): built and executed on every build; any failure fails the build.
 add_executable(custom-selftest
-  src/hex.cpp
-  src/custom_logic.cpp
-  tests/hex_test.cpp)
+  ${CUSTOM_LOGIC_SOURCES}
+  tests/hex_test.cpp
+  tests/popup_rules_test.cpp
+  tests/palette_rules_test.cpp
+  tests/start_color_test.cpp
+  tests/preview_rules_test.cpp
+  tests/picker_plan_test.cpp)
 set_target_properties(custom-selftest PROPERTIES
   CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
   MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")

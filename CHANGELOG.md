@@ -2,6 +2,14 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 # Changelog
 
+## 1.0.0 - 2026-12-18
+
+### Changed
+- Require Cubays 1.0.0 or later
+
+### Added
+- Add an intro page with short demos, opened from Introduction on Settings > Mods
+
 ## 0.2.0 - 2026-12-15
 
 Requires Cubays 0.16.3 or later.

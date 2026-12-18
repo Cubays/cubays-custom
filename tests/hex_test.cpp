@@ -1,25 +1,18 @@
+#include "check.h"
 #include "custom_logic.h"
 #include "hex.h"
 
 #include <cstdio>
 #include <string>
 
+// The other test files of custom-selftest (one per Cubase-free unit); main() below runs them.
+void runPopupRulesTests();
+void runPaletteRulesTests();
+void runStartColorTests();
+void runPreviewRulesTests();
+void runPickerPlanTests();
+
 namespace {
-
-int g_pass = 0;
-int g_fail = 0;
-
-void check(bool cond, const char* expr, int line)
-{
-    if (cond) {
-        ++g_pass;
-    } else {
-        ++g_fail;
-        std::fprintf(stderr, "FAIL line %d: %s\n", line, expr);
-    }
-}
-
-#define CHECK(x) check(static_cast<bool>(x), #x, __LINE__)
 
 void testHexParser()
 {
@@ -760,18 +753,24 @@ void testPreviewEngagementAndInputClassification()
 
 int main()
 {
-    testHexParser();
-    testEditSourceAndUntouchedCancel();
-    testPaletteSlotDecision();
-    testNameTruncationAndIdentityChecks();
-    testDeleteReplaceHelpers();
-    testEditRowFollowSelection();
-    testPickerFollowSwatchAndHelpers();
-    testPreviewStateMachineAndNodeViewport();
-    testPreviewInputEndsPreview();
-    testRestoreEchoGuardAndThrottleBoundaries();
-    testPreviewEngagementAndInputClassification();
+    RUN_TEST(testHexParser);
+    RUN_TEST(testEditSourceAndUntouchedCancel);
+    RUN_TEST(testPaletteSlotDecision);
+    RUN_TEST(testNameTruncationAndIdentityChecks);
+    RUN_TEST(testDeleteReplaceHelpers);
+    RUN_TEST(testEditRowFollowSelection);
+    RUN_TEST(testPickerFollowSwatchAndHelpers);
+    RUN_TEST(testPreviewStateMachineAndNodeViewport);
+    RUN_TEST(testPreviewInputEndsPreview);
+    RUN_TEST(testRestoreEchoGuardAndThrottleBoundaries);
+    RUN_TEST(testPreviewEngagementAndInputClassification);
+    runPopupRulesTests();
+    runPaletteRulesTests();
+    runStartColorTests();
+    runPreviewRulesTests();
+    runPickerPlanTests();
 
-    std::printf("custom-selftest: %d passed, %d failed\n", g_pass, g_fail);
-    return g_fail == 0 ? 0 : 1;
+    std::printf("custom-selftest: %d passed, %d failed (%d test functions)\n",
+                selftest::g_pass, selftest::g_fail, selftest::g_tests);
+    return selftest::g_fail == 0 ? 0 : 1;
 }

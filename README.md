@@ -1,6 +1,8 @@
 # Custom
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md)
+
+Intro page with short demos: <https://cubays.github.io/cubays-custom/>
 
 Embeds Cubase's colour picker, live preview, hex input, and custom-slot delete/replace into colour popups.
 
@@ -16,9 +18,9 @@ Custom extends Cubase's colour popups across four entry points — **Project > C
 
 ## Install
 
-Requirements: **Cubase 16.0.5** (licensed copy; Cubays and Custom are not affiliated with Steinberg) and **Cubays 0.16.3** or later.
+Requirements: **Cubase 16.0.5** (licensed copy; Cubays and Custom are not affiliated with Steinberg) and **Cubays 1.0.0** or later.
 
-1. Open Cubase **Settings > Mods** (or the Lower Zone **Mods** tab) and click **Install .zip**, then pick `custom-0.2.0.zip`.
+1. Open Cubase **Settings > Mods** (or the Lower Zone **Mods** tab) and click **Install .zip**, then pick `custom-1.0.0.zip`.
 2. Or unpack the `custom` folder into `%APPDATA%\Cubays\mods\custom\`.
 
 Custom installs no inline hooks, so enabling, disabling, or updating it hot-reloads without restarting Cubase.
@@ -66,6 +68,6 @@ cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
 ```
 
-The staged mod folder (`mod.json`, `custom.dll`, `CHANGELOG.md`, `CHANGELOG.zh-CN.md`) and `custom-0.2.0.zip` come out in `dist\`. To install, copy
+The staged mod folder (`mod.json`, `custom.dll`, `CHANGELOG.md`, `CHANGELOG.zh-CN.md`) and `custom-1.0.0.zip` come out in `dist\`. To install, copy
 `dist\custom` to `%APPDATA%\Cubays\mods\custom`, or use Cubays' "Install .zip". The mod is built against the Cubays mod
-SDK in `sdk/` (MIT); `sdk/CUBAYS_VERSION` names the Cubays version that copy came from. The guide for mod authors is `sdk/docs/MODS.md`.
+SDK in `sdk/` (MIT); `sdk/CUBAYS_VERSION` names the Cubays version that copy came from. The guide for mod authors is `sdk/docs/MODS.md` (task index: `sdk/docs/API-INDEX.md`).

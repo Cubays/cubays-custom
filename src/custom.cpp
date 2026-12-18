@@ -24,7 +24,11 @@
 
 #include "custom_logic.h"
 #include "hex.h"
+#include "palette_rules.h"
 #include "picker.h"
+#include "popup_rules.h"
+#include "preview_rules.h"
+#include "start_color.h"
 
 namespace {
 
@@ -47,23 +51,11 @@ constexpr UINT kMsgFaultCleanup = WM_APP + 0x43; // posted by the fault handlers
 HWND g_msgHwnd = nullptr;
 bool g_pollRunning = false;
 
-// Row controller value tags.
-enum RowTag {
-    kTagHex     = 1,
-    kTagOk      = 2,
-    kTagCancel  = 3,
-    kTagDelete  = 4,
-    kTagReplace = 5,
-};
-
-// Supported ColorSelectorPopupPanel controller classes (PLEColorMenuController and unknown are declined).
-enum class EntryKind {
-    None   = 0,
-    Apply  = 1, // ApplyColorFromColorSetPopupController (Project > Colorize, toolbar colour button)
-    Track  = 2, // MTrackEventColorController (track header / Channel Settings / Inspector / MixConsole)
-    Event  = 3, // MEventColorController (Color tool modifier-click on an event)
-    Select = 4, // SelectColorFromColorSetPopupController (Add Track dialog & helper callers)
-};
+// Row controller value tags (kTagHex ... kTagReplace), the supported popup kinds, and the popup decisions
+// built on them live in popup_rules.h (Cubase-free, tested offline).
+using enum custom::logic::RowTag;
+using custom::logic::EntryKind;
+using custom::logic::entrySupportsLivePreview;
 
 // Resolved Cubase symbols (zero hardcoded RVAs; all obtained from H->resolve / H->vtable).
 using ProjectSetFn       = void* (__fastcall*)(void* mroot);
@@ -473,14 +465,12 @@ int32_t palIndexOfArgb(void* pal, uint32_t argb)
 int32_t palIndexOfName(void* pal, const std::string& targetName)
 {
     if (!pal || !g_sym.palGetName || targetName.empty()) return -1;
-    int32_t n = palCount(pal);
-    for (int32_t i = 0; i < n && i < 4096; ++i) {
+    return custom::logic::findSlotByName(palCount(pal), targetName, [&](int32_t i, std::string& name) {
         void* fs = nullptr;
-        if (!sehCallR(fs, reinterpret_cast<void*>(g_sym.palGetName), pal, i) || !fs) continue;
-        std::string nm = fstringToUtf8(fs);
-        if (_stricmp(nm.c_str(), targetName.c_str()) == 0) return i;
-    }
-    return -1;
+        if (!sehCallR(fs, reinterpret_cast<void*>(g_sym.palGetName), pal, i) || !fs) return false;
+        name = fstringToUtf8(fs);
+        return true;
+    });
 }
 
 bool palAddColorAt(void* pal, const char16_t* name, uint32_t argb, int32_t index)
@@ -517,12 +507,10 @@ int32_t lookupOrAppendSlot(void* pal, uint32_t argb, bool& outAppended)
 
     const uint32_t opaque = argb | 0xFF000000u;
     const std::string hexName = custom::hex::formatRgb(opaque);
-    const int32_t byArgb = palIndexOfArgb(pal, opaque);
-    const int32_t byName = (byArgb < 0) ? palIndexOfName(pal, hexName) : -1;
-    const bool settingsOk = (byArgb < 0 && byName < 0) ? canReachSettingsColorPage() : true;
-
-    const custom::logic::PaletteSlotDecision dec =
-        custom::logic::decidePaletteSlotAction(byArgb, byName, settingsOk);
+    const custom::logic::PaletteSlotDecision dec = custom::logic::resolvePaletteSlot(
+        [&] { return palIndexOfArgb(pal, opaque); },
+        [&] { return palIndexOfName(pal, hexName); },
+        [&] { return canReachSettingsColorPage(); });
     switch (dec.action) {
     case custom::logic::PaletteSlotAction::ReuseByArgb:
     case custom::logic::PaletteSlotAction::ReuseByName:
@@ -628,13 +616,8 @@ bool setRowButtonEnabled(void* nativeCtn, int32_t tag, bool enabled)
 // ---------------------------------------------------------------- Four-entry recognition, palette, start colour, apply
 EntryKind classifyController(void* ctrl)
 {
-    void* vt = safeVtable(ctrl);
-    if (!vt) return EntryKind::None;
-    if (vt == g_sym.vtApplyCtrl) return EntryKind::Apply;
-    if (vt == g_sym.vtTrackCtrl) return EntryKind::Track;
-    if (vt == g_sym.vtEventCtrl) return EntryKind::Event;
-    if (vt == g_sym.vtSelectCtrl) return EntryKind::Select;
-    return EntryKind::None;
+    return custom::logic::classifyEntryByVtable(safeVtable(ctrl), g_sym.vtApplyCtrl, g_sym.vtTrackCtrl,
+                                                g_sym.vtEventCtrl, g_sym.vtSelectCtrl);
 }
 
 // Shared +0x28 color-set popup interface vslot 3 returns IColorSet* = UColorSet* + 0x10.
@@ -705,7 +688,9 @@ bool colrOfObject(void* obj, uint32_t& outArgb)
 
 uint32_t skinEventBackDefault()
 {
-    return (H && H->skinColor) ? (H->skinColor("eventBackDefault", 0xFF90A0B0u) | 0xFF000000u) : 0xFF90A0B0u;
+    return (H && H->skinColor)
+               ? (H->skinColor("eventBackDefault", custom::logic::kEventBackDefaultArgb) | 0xFF000000u)
+               : custom::logic::kEventBackDefaultArgb;
 }
 
 bool defaultColorOfTrack(void* trackEvent, uint32_t& outArgb)
@@ -725,22 +710,10 @@ bool defaultColorOfTrack(void* trackEvent, uint32_t& outArgb)
     return false;
 }
 
-bool resolvedColorOfTrack(void* trackEvent, void* pal, uint32_t& outArgb, int32_t& outSlot)
+// An uncoloured track: its cached MTrackEventColorController (MTrackEvent+0xA8 = IController*) holds the resolved
+// default colour. Writes outArgb only on success.
+bool trackControllerResolvedColor(void* trackEvent, uint32_t& outArgb)
 {
-    outSlot = -1;
-    if (!trackEvent) return false;
-    uint32_t directArgb = 0;
-    if (colrOfObject(trackEvent, directArgb)) {
-        outArgb = directArgb;
-        return true;
-    }
-    int32_t idx = -1;
-    if (farbOfObject(trackEvent, idx) && idx >= 0 && pal) {
-        outSlot = idx;
-        outArgb = palGetArgb(pal, idx);
-        return true;
-    }
-    // Uncoloured track: read its cached MTrackEventColorController (MTrackEvent+0xA8 = IController*) for resolved default colour.
     void* ic = nullptr;
     if (sehRead(trackEvent, 0xA8, ic) && ic) {
         void* tc = static_cast<char*>(ic) - 0x10;
@@ -784,14 +757,10 @@ bool firstSelectedTrackInfoColor(uint32_t& outArgb)
     return false;
 }
 
-void resolveEntry1Start(void* ctrl, void* pal, uint32_t& outArgb)
+// The first event of the focused view's event selection (Entry 1 / Colorize), null when that view has no
+// selection. The selection iterator is created, walked and released here.
+void* firstSelectedEventOfView(void* ctrl)
 {
-    outArgb = 0xFF808080u;
-
-    void* root = nullptr;
-    if (sehRead(ctrl, 0x118, root) && safeVtable(root) != g_sym.vtMRoot) root = nullptr;
-
-    // 1. Check focused view's event selection via SelectionAccessor (ctrl+0x200 -> sa+0x30).
     void* sa = nullptr;
     void* view = nullptr;
     if (sehRead(ctrl, 0x200, sa) && sa) sehRead(sa, 0x30, view);
@@ -814,48 +783,81 @@ void resolveEntry1Start(void* ctrl, void* pal, uint32_t& outArgb)
                     }
                 }
                 sehCallV(vslotFn(it, 0), it, 1);
-
-                if (firstEv) {
-                    uint32_t directArgb = 0;
-                    if (colrOfObject(firstEv, directArgb)) {
-                        outArgb = directArgb;
-                        return;
-                    }
-                    int32_t firstIdx = -1;
-                    if (farbOfObject(firstEv, firstIdx) && firstIdx >= 0 && pal) {
-                        outArgb = palGetArgb(pal, firstIdx);
-                        return;
-                    }
-                    // Event has no own colour -> resolve start colour from its track.
-                    void* tev = nullptr;
-                    if (g_sym.evGetTrack) sehCallR(tev, reinterpret_cast<void*>(g_sym.evGetTrack), firstEv);
-                    int32_t trackSlotUnused = -1;
-                    if (tev && resolvedColorOfTrack(tev, pal, outArgb, trackSlotUnused)) return;
-                    outArgb = skinEventBackDefault();
-                    return;
-                }
+                return firstEv;
             }
         }
     }
+    return nullptr;
+}
 
-    // 2. Track mode: collect selected tracks via Cubase's verified Tracks::collectSelected.
-    std::vector<void*> selTracks;
-    if (collectSelectedTracksInRoot(root, selTracks) && !selTracks.empty()) {
-        int32_t unusedSlot = -1;
-        if (resolvedColorOfTrack(selTracks[0], pal, outArgb, unusedSlot)) return;
+// Cubase-side reads for the start-colour rules (custom::logic::ColorFacts), for one popup's controller and palette.
+class CubaseColorFacts final : public custom::logic::ColorFacts {
+public:
+    CubaseColorFacts(EntryKind kind, void* ctrl, void* pal) : kind_(kind), ctrl_(ctrl), pal_(pal) {}
+
+    bool hasPalette() override { return pal_ != nullptr; }
+    int32_t paletteCount() override { return palCount(pal_); }
+    uint32_t paletteArgb(int32_t idx) override { return palGetArgb(pal_, idx); }
+
+    bool directColor(void* obj, uint32_t& argb) override { return colrOfObject(obj, argb); }
+    bool colorSlot(void* obj, int32_t& idx) override { return farbOfObject(obj, idx); }
+    void* trackOfEvent(void* ev) override
+    {
+        void* tev = nullptr;
+        if (g_sym.evGetTrack) sehCallR(tev, reinterpret_cast<void*>(g_sym.evGetTrack), ev);
+        return tev;
+    }
+    bool trackControllerColor(void* track, uint32_t& argb) override { return trackControllerResolvedColor(track, argb); }
+    bool trackDefaultColor(void* track, uint32_t& argb) override { return defaultColorOfTrack(track, argb); }
+
+    void* firstSelectedEvent() override { return firstSelectedEventOfView(ctrl_); }
+    void* firstSelectedTrack() override
+    {
+        void* root = nullptr;
+        if (sehRead(ctrl_, 0x118, root) && safeVtable(root) != g_sym.vtMRoot) root = nullptr;
+        std::vector<void*> selTracks;
+        if (collectSelectedTracksInRoot(root, selTracks) && !selTracks.empty()) return selTracks[0];
+        return nullptr;
+    }
+    bool trackInfoColor(uint32_t& argb) override { return firstSelectedTrackInfoColor(argb); }
+    int32_t entry1Tag1() override { return ctnGetIntByTag(static_cast<char*>(ctrl_) + 0x128, 1); }
+
+    int32_t controllerIndex() override { return ivGetInt(indexValueOfController(kind_, ctrl_)); }
+    void* controllerEvent() override
+    {
+        void* ev = nullptr;
+        return sehRead(ctrl_, 0x108, ev) ? ev : nullptr;
+    }
+    bool controllerResolvedColor(uint32_t& argb) override
+    {
+        uint64_t gtk = 0;
+        uint64_t* r = nullptr;
+        if (g_sym.evGetResolvedColor &&
+            sehCallR(r, reinterpret_cast<void*>(g_sym.evGetResolvedColor), ctrl_, &gtk)) {
+            argb = custom::hex::gtkColorToArgb(r ? *r : gtk) | 0xFF000000u;
+            return true;
+        }
+        return false;
+    }
+    bool selectColorAt(int32_t idx, uint32_t& argb) override
+    {
+        // IColorSet::getColor (vslot 4) on the palette's IColorSet subobject (UColorSet* + 0x10).
+        void* ics = static_cast<char*>(pal_) + 0x10;
+        return sehCallR(argb, vslotFn(ics, 4), ics, idx);
     }
 
-    // 3. Fallback (e.g. right after Cubase start): public trackList/trackInfo, then tag 1, then slot 0.
-    if (firstSelectedTrackInfoColor(outArgb)) return;
+    uint32_t eventBackDefault() override { return skinEventBackDefault(); }
 
-    const int32_t tag1 = ctnGetIntByTag(static_cast<char*>(ctrl) + 0x128, 1);
-    if (pal && tag1 >= 0 && tag1 < palCount(pal)) {
-        outArgb = palGetArgb(pal, tag1);
-        return;
-    }
-    if (pal && palCount(pal) > 0) {
-        outArgb = palGetArgb(pal, 0);
-    }
+private:
+    EntryKind kind_;
+    void*     ctrl_;
+    void*     pal_;
+};
+
+void resolveEntry1Start(void* ctrl, void* pal, uint32_t& outArgb)
+{
+    CubaseColorFacts facts(EntryKind::Apply, ctrl, pal);
+    outArgb = custom::logic::resolveEntry1Start(facts);
 }
 
 // Resolves what Entry 1's Default action turns the current selection into, without reading the
@@ -863,161 +865,51 @@ void resolveEntry1Start(void* ctrl, void* pal, uint32_t& outArgb)
 // still be queued when the deferred useDefault update arrives).
 uint32_t resolveEntry1DefaultColor(void* ctrl, void* pal)
 {
-    void* sa = nullptr;
-    void* view = nullptr;
-    if (sehRead(ctrl, 0x200, sa) && sa) sehRead(sa, 0x30, view);
-    if (view) {
-        void* sel = nullptr;
-        uint8_t isEmpty = 1;
-        if (sehCallR(sel, vslotFn(view, 0x3C8 / 8), view) && sel &&
-            sehCallR(isEmpty, vslotFn(sel, 0xD8 / 8), sel) && !isEmpty) {
-            void* it = nullptr;
-            if (sehCallR(it, vslotFn(sel, 0x138 / 8), sel) && it) {
-                void* firstEv = nullptr;
-                for (int count = 0; count < 4096; ++count) {
-                    uint8_t done = 1;
-                    if (!sehCallR(done, vslotFn(it, 1), it) || done) break;
-                    void* ev = nullptr;
-                    if (sehCallR(ev, vslotFn(it, 2), it) && ev) {
-                        firstEv = ev;
-                        break;
-                    }
-                }
-                sehCallV(vslotFn(it, 0), it, 1);
-                if (firstEv) {
-                    // Event mode: "Set Event Color to Track" -> parent track's colour.
-                    void* tev = nullptr;
-                    if (g_sym.evGetTrack) sehCallR(tev, reinterpret_cast<void*>(g_sym.evGetTrack), firstEv);
-                    uint32_t trkArgb = 0;
-                    int32_t unusedSlot = -1;
-                    if (tev && resolvedColorOfTrack(tev, pal, trkArgb, unusedSlot)) return trkArgb;
-                    return skinEventBackDefault();
-                }
-            }
-        }
-    }
-
-    // Track mode: "Set Track Color to Default" -> track's default colour (ctrl+0x138) or eventBackDefault.
-    void* root = nullptr;
-    if (sehRead(ctrl, 0x118, root) && safeVtable(root) != g_sym.vtMRoot) root = nullptr;
-    std::vector<void*> selTracks;
-    if (collectSelectedTracksInRoot(root, selTracks) && !selTracks.empty()) {
-        uint32_t defArgb = 0;
-        if (defaultColorOfTrack(selTracks[0], defArgb)) return defArgb;
-    }
-    return skinEventBackDefault();
+    CubaseColorFacts facts(EntryKind::Apply, ctrl, pal);
+    return custom::logic::resolveEntry1DefaultColor(facts);
 }
 
 void resolveEntryStart(EntryKind kind, void* ctrl, void* pal, uint32_t& outArgb, int32_t& outTargetSlot)
 {
-    outTargetSlot = -1;
-    outArgb = 0xFF808080u;
-
-    if (kind == EntryKind::Apply) {
-        // Entry 1 (Colorize) never draws Cubase's white selection frame on any swatch,
-        // so outTargetSlot stays -1 and the Delete / Replace buttons stay disabled.
-        resolveEntry1Start(ctrl, pal, outArgb);
-        return;
-    }
-
-    void* iv = indexValueOfController(kind, ctrl);
-    const int32_t idx = ivGetInt(iv);
-    outTargetSlot = (idx >= 0) ? idx : -1;
-
-    if (kind == EntryKind::Track) {
-        uint64_t gtk = 0;
-        uint64_t* r = nullptr;
-        if (g_sym.evGetResolvedColor &&
-            sehCallR(r, reinterpret_cast<void*>(g_sym.evGetResolvedColor), ctrl, &gtk)) {
-            outArgb = custom::hex::gtkColorToArgb(r ? *r : gtk) | 0xFF000000u;
-            return;
-        }
-        if (pal && idx >= 0) outArgb = palGetArgb(pal, idx);
-        return;
-    }
-
-    if (kind == EntryKind::Event) {
-        // An event with its own direct 'Colr' attribute has colorIndex == -1; check 'Colr' first.
-        void* ev = nullptr;
-        if (sehRead(ctrl, 0x108, ev) && ev) {
-            uint32_t directArgb = 0;
-            if (colrOfObject(ev, directArgb)) {
-                outArgb = directArgb;
-                return;
-            }
-        }
-        // For an uncoloured event (-1), MEventColorControllerBase::getResolvedColor returns black (ctrl+0x138 = 0xFF000000).
-        // Resolve start colour from the event's parent track instead, while keeping outTargetSlot = -1 (no white frame).
-        if (idx >= 0) {
-            uint64_t gtk = 0;
-            uint64_t* r = nullptr;
-            if (g_sym.evGetResolvedColor &&
-                sehCallR(r, reinterpret_cast<void*>(g_sym.evGetResolvedColor), ctrl, &gtk)) {
-                outArgb = custom::hex::gtkColorToArgb(r ? *r : gtk) | 0xFF000000u;
-                return;
-            }
-            if (pal) outArgb = palGetArgb(pal, idx);
-            return;
-        }
-        if (ev && g_sym.evGetTrack) {
-            void* tev = nullptr;
-            if (sehCallR(tev, reinterpret_cast<void*>(g_sym.evGetTrack), ev) && tev) {
-                int32_t trackSlotUnused = -1;
-                if (resolvedColorOfTrack(tev, pal, outArgb, trackSlotUnused)) return;
-            }
-        }
-        outArgb = skinEventBackDefault();
-        return;
-    }
-
-    if (kind == EntryKind::Select) {
-        if (pal && idx >= 0) {
-            outArgb = palGetArgb(pal, idx);
-            return;
-        }
-        if (pal) {
-            // IColorSet::getColor (vslot 4) returns packed 32-bit ARGB (0xFFFFFFFF for -1),
-            // matching SelectColorFromColorSetPopupController's own colorspec.
-            void* ics = static_cast<char*>(pal) + 0x10;
-            uint32_t argb = 0;
-            if (sehCallR(argb, vslotFn(ics, 4), ics, idx)) {
-                outArgb = argb | 0xFF000000u;
-            }
-        }
-    }
+    CubaseColorFacts facts(kind, ctrl, pal);
+    custom::logic::resolveEntryStart(kind, facts, outArgb, outTargetSlot);
 }
 
 void applySlotToEntry(EntryKind kind, void* ctrl, void* pal, int32_t slotIndex, bool wasAppended)
 {
     if (!ctrl || slotIndex < 0) return;
 
-    if (kind == EntryKind::Apply) {
+    switch (custom::logic::applyPathOfEntry(kind)) {
+    case custom::logic::ApplyPath::ApplyIndex:
         if (safeVtable(ctrl) != g_sym.vtApplyCtrl || !g_sym.applyIndex) return;
         sehCallV(reinterpret_cast<void*>(g_sym.applyIndex), ctrl, slotIndex);
         return;
-    }
 
-    if (kind == EntryKind::Track || kind == EntryKind::Event) {
+    case custom::logic::ApplyPath::SetIndexRaisingMax: {
         void* expectedVt = (kind == EntryKind::Track) ? g_sym.vtTrackCtrl : g_sym.vtEventCtrl;
         if (safeVtable(ctrl) != expectedVt) return;
         void* iv = indexValueOfController(kind, ctrl);
         if (!iv) return;
         const int32_t mx = ivGetMax(iv);
-        if (wasAppended || slotIndex > mx) {
+        if (custom::logic::shouldRaiseIndexMax(wasAppended, slotIndex, mx)) {
             const int32_t count = pal ? palCount(pal) : -1;
-            const int32_t targetMax = (count > slotIndex) ? (count - 1) : slotIndex;
-            ivSetMax(iv, targetMax);
+            ivSetMax(iv, custom::logic::raisedIndexMax(slotIndex, count));
         }
         ivSetIntNotify(iv, slotIndex);
         return;
     }
 
-    if (kind == EntryKind::Select) {
+    case custom::logic::ApplyPath::SetIndex: {
         if (safeVtable(ctrl) != g_sym.vtSelectCtrl) return;
         void* iv = indexValueOfController(kind, ctrl);
         if (!iv) return;
         // Entry 4's IntDefValue initializes max == palette count, so a newly appended slot needs no raise.
         ivSetIntNotify(iv, slotIndex);
+        return;
+    }
+
+    case custom::logic::ApplyPath::None:
+        return;
     }
 }
 
@@ -1179,7 +1071,7 @@ bool replacePaletteSlotUndoable(void* pal, int32_t slotIndex, uint32_t newArgb)
     void* root = activeProjectRoot();
     void* activePal = activeProjectPalette(root);
     if (!root || !activePal) return false;
-    if (pal && activePal != pal) {
+    if (!custom::logic::popupPaletteMatchesActive(pal, activePal)) {
         H->log(H, CU_LOG_WARN, "custom: popup palette differs from active project palette - refusing replace");
         return false;
     }
@@ -1232,7 +1124,7 @@ bool deletePaletteSlotUndoable(EntryKind entry, void* ctrl, void* pal, int32_t d
     void* root = activeProjectRoot();
     void* activePal = activeProjectPalette(root);
     if (!root || !activePal) return false;
-    if (pal && activePal != pal) {
+    if (!custom::logic::popupPaletteMatchesActive(pal, activePal)) {
         H->log(H, CU_LOG_WARN, "custom: popup palette differs from active project palette - refusing delete");
         return false;
     }
@@ -1279,7 +1171,7 @@ bool deletePaletteSlotUndoable(EntryKind entry, void* ctrl, void* pal, int32_t d
 
     // Add Track dialog keeps its own colorIndex outside MRoot; reset to default (-1) before ending the group
     // so the dialog cannot hold a stale slot and any recording listener joins the same History step.
-    if (entry == EntryKind::Select && ctrl && safeVtable(ctrl) == g_sym.vtSelectCtrl) {
+    if (custom::logic::deleteResetsEntryIndex(entry) && ctrl && safeVtable(ctrl) == g_sym.vtSelectCtrl) {
         if (void* iv = indexValueOfController(entry, ctrl)) ivSetIntNotify(iv, -1);
     }
 
@@ -1352,12 +1244,7 @@ struct PopupPreview {
     std::vector<void*>          selectionKey;
     bool                        hasSavedColorIndex = false;
     int32_t                     savedColorIndex = -1;
-    double                      beginMs = 0.0;
-    double                      firstTickMs = 0.0;
-    double                      lastTickMs = 0.0;
-    double                      sumTickMs = 0.0;
-    double                      maxTickMs = 0.0;
-    uint64_t                    listNotifyCount = 0;
+    custom::logic::PreviewTiming timing{};
 };
 
 struct Popup {
@@ -1406,11 +1293,6 @@ double qpcNowMs()
     LARGE_INTEGER cnt{};
     QueryPerformanceCounter(&cnt);
     return freq.QuadPart ? (static_cast<double>(cnt.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart)) : 0.0;
-}
-
-bool entrySupportsLivePreview(EntryKind entry)
-{
-    return entry == EntryKind::Apply || entry == EntryKind::Track || entry == EntryKind::Event;
 }
 
 void* previewRootOf(EntryKind entry, void* ctrl)
@@ -1695,11 +1577,11 @@ bool beginPopupPreview(Popup& p, uint32_t argb, uint64_t nowMs)
     // Preview only in the active project, only when the open-project check works (restore relies on it)
     // and only while the popup window is known: the subclass / input hook that restore before swatch,
     // Default, outside clicks and key commands need the popup window.
-    const char* noPreview = !root ? "no project root"
-                          : root != activeProjectRoot() ? "popup belongs to an inactive project"
-                          : !projectRootOpen(root) ? "project list not readable"
-                          : !p.popupHwnd ? "popup window not known"
-                          : nullptr;
+    const char* noPreview = custom::logic::previewBeginBlockReason(
+        root != nullptr,
+        [&] { return root == activeProjectRoot(); },
+        [&] { return projectRootOpen(root); },
+        p.popupHwnd != nullptr);
     if (noPreview) {
         if (H && !p.loggedNoPreview) {
             H->log(H, CU_LOG_DEBUG, "custom: popup #%d no live preview: %s", p.id, noPreview);
@@ -1804,18 +1686,13 @@ bool beginPopupPreview(Popup& p, uint32_t argb, uint64_t nowMs)
     p.preview.rootCmds = std::move(rootCmds);
     p.preview.leaves = std::move(uniqueLeaves);
     p.preview.selectionKey = std::move(selKey);
-    p.preview.beginMs = qpcNowMs() - t0;
-    p.preview.firstTickMs = 0.0;
-    p.preview.lastTickMs = 0.0;
-    p.preview.sumTickMs = 0.0;
-    p.preview.maxTickMs = 0.0;
-    p.preview.listNotifyCount = 1;
+    p.preview.timing.onBegin(qpcNowMs() - t0);
     p.preview.state.onBeginResult(true, p.preview.leaves.size(), opaque, nowMs);
     updatePreviewInputHook();
 
     if (H) {
         H->log(H, CU_LOG_DEBUG, "custom: popup #%d preview begin 0x%08X on %zu target(s) in %.2f ms",
-               p.id, opaque, p.preview.leaves.size(), p.preview.beginMs);
+               p.id, opaque, p.preview.leaves.size(), p.preview.timing.beginMs);
     }
     return true;
 }
@@ -1831,15 +1708,10 @@ void tickPopupPreview(Popup& p, uint32_t argb, bool runListNotifies)
     }
     if (runListNotifies) {
         runPreviewListNotifies(p.preview.leaves);
-        ++p.preview.listNotifyCount;
+        p.preview.timing.onListNotify();
     }
     notifyPreviewTrackControllers(p.preview.leaves, (p.entry == EntryKind::Track) ? p.ctrl : nullptr);
-    const double t1 = qpcNowMs();
-    const double dt = t1 - t0;
-    if (p.preview.firstTickMs == 0.0) p.preview.firstTickMs = t1;
-    p.preview.lastTickMs = t1;
-    p.preview.sumTickMs += dt;
-    if (dt > p.preview.maxTickMs) p.preview.maxTickMs = dt;
+    p.preview.timing.onTick(t0, qpcNowMs());
 }
 
 void flushPopupPreviewListNotifies(Popup& p, uint64_t nowMs)
@@ -1847,7 +1719,7 @@ void flushPopupPreviewListNotifies(Popup& p, uint64_t nowMs)
     if (!p.preview.state.active) return;
     runPreviewListNotifies(p.preview.leaves);
     notifyPreviewTrackControllers(p.preview.leaves, (p.entry == EntryKind::Track) ? p.ctrl : nullptr);
-    ++p.preview.listNotifyCount;
+    p.preview.timing.onListNotify();
     p.preview.state.markListNotified(nowMs);
 }
 
@@ -1855,12 +1727,12 @@ void flushPopupPreviewListNotifies(Popup& p, uint64_t nowMs)
 // is the foreground app. Returns the reason when it is closed.
 const char* previewHeldReason(const Popup& p)
 {
-    if (!p.engagement.engaged) return "input outside the popup";
-    const HWND fg = GetForegroundWindow();
-    DWORD fgPid = 0;
-    if (fg) GetWindowThreadProcessId(fg, &fgPid);
-    if (!p.engagement.allowsPreview(fg && fgPid == GetCurrentProcessId())) return "Cubase not in front";
-    return nullptr;
+    return custom::logic::previewHeldReason(p.engagement, [] {
+        const HWND fg = GetForegroundWindow();
+        DWORD fgPid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &fgPid);
+        return fg && fgPid == GetCurrentProcessId();
+    });
 }
 
 // Restores a showing preview when the gate closed (poll tick, value change); logs a closed gate once.
@@ -1910,11 +1782,8 @@ void endPopupPreview(Popup& p, const char* why)
     const uint64_t ticks = p.preview.state.totalTicks;
     const uint64_t fullTicks = p.preview.state.fullNotifyTicks;
     const uint64_t fastTicks = p.preview.state.fastOnlyTicks;
-    const uint64_t listNotifies = p.preview.listNotifyCount;
-    const double spanMs = (p.preview.lastTickMs > p.preview.firstTickMs)
-                              ? (p.preview.lastTickMs - p.preview.firstTickMs)
-                              : 0.0;
-    const double hz = (ticks >= 2 && spanMs > 0.0) ? ((static_cast<double>(ticks - 1) * 1000.0) / spanMs) : 0.0;
+    const uint64_t listNotifies = p.preview.timing.listNotifyCount;
+    const double hz = p.preview.timing.rateHz(ticks);
 
     // Restore on the preview's own project while it is open, active or not; a closed project (no longer in
     // Cubase's project list) is never touched: its commands are dropped unreleased.
@@ -1944,13 +1813,13 @@ void endPopupPreview(Popup& p, const char* why)
         if (H) {
             H->log(H, CU_LOG_DEBUG,
                    "custom: popup #%d preview end (%s): targets=%zu restore=%.2f ms begin=%.2f ms ticks=%llu (full=%llu fast=%llu listNotifies=%llu avg=%.2f ms max=%.2f ms rate=%.1f Hz)",
-                   p.id, why ? why : "?", p.preview.leaves.size(), restoreMs, p.preview.beginMs,
+                   p.id, why ? why : "?", p.preview.leaves.size(), restoreMs, p.preview.timing.beginMs,
                    static_cast<unsigned long long>(ticks),
                    static_cast<unsigned long long>(fullTicks),
                    static_cast<unsigned long long>(fastTicks),
                    static_cast<unsigned long long>(listNotifies),
-                   ticks ? (p.preview.sumTickMs / static_cast<double>(ticks)) : 0.0,
-                   p.preview.maxTickMs, hz);
+                   p.preview.timing.avgMs(ticks),
+                   p.preview.timing.maxTickMs, hz);
         }
         logPreviewTargetsSummary("restored", p.id, p.preview.leaves, root);
         for (void* cmd : p.preview.rootCmds) {
@@ -2104,23 +1973,30 @@ void removePreviewInputHook()
 // project, which stays open), the gate closed (input outside, Cubase left), Entry 1's selection changed.
 void checkPreviewStillValid(Popup& p)
 {
-    if (!p.preview.state.active) return;
-    if (p.preview.root != activeProjectRoot()) {
+    void* root = nullptr;
+    const auto verdict = custom::logic::recheckPreview(
+        p.preview.state.active, p.preview.root, p.entry == EntryKind::Apply && p.ctrl,
+        [&] { return activeProjectRoot(); },
+        [&] { return previewAllowed(p); },
+        [&] {
+            root = previewRootOf(p.entry, p.ctrl);
+            return root;
+        },
+        [&] {
+            std::vector<PreviewTargetSpec> curSpecs;
+            std::vector<void*> curKey;
+            collectPreviewTargets(p.entry, p.ctrl, root, curSpecs, curKey);
+            return curKey != p.preview.selectionKey;
+        });
+    switch (verdict) {
+    case custom::logic::PreviewRecheck::EndProjectChanged:
         endPopupPreview(p, "project-changed");
-        return;
-    }
-    if (!previewAllowed(p)) return;
-    if (p.entry != EntryKind::Apply || !p.ctrl) return;
-    void* root = previewRootOf(p.entry, p.ctrl);
-    if (!root || root != p.preview.root) {
-        endPopupPreview(p, "project-changed");
-        return;
-    }
-    std::vector<PreviewTargetSpec> curSpecs;
-    std::vector<void*> curKey;
-    collectPreviewTargets(p.entry, p.ctrl, root, curSpecs, curKey);
-    if (curKey != p.preview.selectionKey) {
+        break;
+    case custom::logic::PreviewRecheck::EndSelectionChanged:
         endPopupPreview(p, "selection-changed");
+        break;
+    case custom::logic::PreviewRecheck::Keep:
+        break;
     }
 }
 
@@ -2166,8 +2042,7 @@ void syncPopupEditRow(Popup& p, bool forceApplyButtons)
     }
     void* pal = paletteOfController(p.ctrl);
     const int32_t count = pal ? palCount(pal) : -1;
-    if (count >= 0) p.lastPaletteCount = count;
-    const bool changed = custom::logic::updateEditRowState(p.editRow, observedSlot, count >= 0 ? count : 0, g_editSlotReady);
+    const bool changed = custom::logic::syncEditRowObservation(p.editRow, p.lastPaletteCount, observedSlot, count, g_editSlotReady);
     if (forceApplyButtons || changed) {
         applyEditRowButtons(p);
     }
@@ -2176,20 +2051,8 @@ void syncPopupEditRow(Popup& p, bool forceApplyButtons)
 uint32_t resolveFollowedColor(const Popup& p, int32_t idx, bool isDefaultAction)
 {
     void* pal = paletteOfController(p.ctrl);
-    uint32_t argb = 0xFF808080u;
-    if (p.entry == EntryKind::Apply) {
-        if (isDefaultAction) {
-            return resolveEntry1DefaultColor(p.ctrl, pal);
-        }
-        if (pal && idx >= 0 && idx < palCount(pal)) {
-            return palGetArgb(pal, idx);
-        }
-        resolveEntry1Start(p.ctrl, pal, argb);
-        return argb;
-    }
-    int32_t unusedSlot = -1;
-    resolveEntryStart(p.entry, p.ctrl, pal, argb, unusedSlot);
-    return argb;
+    CubaseColorFacts facts(p.entry, p.ctrl, pal);
+    return custom::logic::resolveFollowedColor(p.entry, facts, idx, isDefaultAction);
 }
 
 void syncPickerToFollowedColor(Popup& p, uint32_t argb)
@@ -2258,18 +2121,15 @@ void valueDepUpdateInner(ValueDep* self, void* sender, int32_t message)
     if (message != kDepMsgChanged || !w.obj) return;
 
     if (self->kind == WatchKind::ColorIndex) {
-        if (p.preview.state.shouldIgnoreColorIndexDep()) {
-            // Ignore colorIndex updates produced by preview 'Colr' sync (0x2781CD0) and notifyColorChanged (0x277F330).
-            return;
-        }
-        const int32_t idx = ivGetInt(w.obj);
-        if (custom::logic::shouldIgnoreDeferredMaxEcho(p.suppressMaxEcho, p.maxEchoVal, idx)) {
-            return;
-        }
-        const uint32_t argb = resolveFollowedColor(p, idx, idx < 0);
-        if (p.restoreEcho.consume(idx, argb)) {
-            return;
-        }
+        // Ignored: colorIndex updates produced by preview 'Colr' sync (0x2781CD0) and notifyColorChanged (0x277F330),
+        // the deferred echo of raising Entry 1's max, the echo of a preview restore.
+        const custom::logic::ColorIndexUpdate update = custom::logic::decideColorIndexUpdate(
+            p.preview.state.shouldIgnoreColorIndexDep(), p.suppressMaxEcho, p.maxEchoVal, p.restoreEcho,
+            [&] { return ivGetInt(w.obj); },
+            [&](int32_t idx) { return resolveFollowedColor(p, idx, idx < 0); });
+        if (!update.follow) return;
+        const int32_t idx = update.index;
+        const uint32_t argb = update.argb;
         syncPopupEditRow(p, false);
         syncPickerToFollowedColor(p, argb);
         if (H) {
@@ -2360,7 +2220,7 @@ void attachPopupDeps(Popup& p)
                 void* pal = paletteOfController(p.ctrl);
                 const int32_t count = pal ? palCount(pal) : 0;
                 const int32_t mx = ivGetMax(iv);
-                if (count > 0 && count - 1 > mx) {
+                if (custom::logic::shouldRaiseMaxOnOpen(count, mx)) {
                     p.maxEchoVal = ivGetInt(iv);
                     p.suppressMaxEcho = true;
                     ivSetMax(iv, count - 1);
@@ -2452,16 +2312,8 @@ bool readViewBounds(void* uv, int32_t outBnd[4])
     return sehCopy(bnd, outBnd, sizeof(int32_t) * 4);
 }
 
-enum class PopupHitKind {
-    None = 0,
-    ColorCell = 1,
-    UseDefault = 2,
-};
-
-struct PopupHitResult {
-    PopupHitKind kind = PopupHitKind::None;
-    int32_t      slot = -1;
-};
+using custom::logic::PopupHitKind;
+using custom::logic::PopupHitResult;
 
 bool isUControlBindingValue(void* uv, void* targetVal)
 {
@@ -2700,20 +2552,21 @@ LRESULT CALLBACK popupSubclassProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                 Popup& p = beforeIt->second;
                 p.mouseDownOnDefault = false;
                 const PopupHitResult hit = hitTestPopupControl(p, hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
-                if (hit.kind == PopupHitKind::ColorCell || hit.kind == PopupHitKind::UseDefault) {
+                const custom::logic::PopupPressDecision press = custom::logic::decidePopupPress(hit);
+                if (press.disarmRestoreEcho) {
                     // Cubase applies what the user pressed: its colorIndex change is never an echo of a restore.
                     p.restoreEcho.disarm();
                 }
-                if (hit.kind == PopupHitKind::ColorCell && hit.slot >= 0) {
-                    hitSlot = hit.slot;
+                if (press.restoreForSwatch) {
+                    hitSlot = press.swatchSlot;
                     // Restore preview BEFORE Cubase applies the clicked swatch so Undo records the original colour.
                     endPopupPreview(p, "swatch-click");
                     void* iv = p.watchedColorIndex.obj ? p.watchedColorIndex.obj : indexValueOfController(p.entry, p.ctrl);
                     idxBefore = ivGetInt(iv);
-                } else if (hit.kind == PopupHitKind::UseDefault) {
+                } else if (press.defaultPressed) {
                     p.mouseDownOnDefault = true;
                 }
-                p.pressOnSwatchOrDefault = (hitSlot >= 0 || p.mouseDownOnDefault);
+                p.pressOnSwatchOrDefault = press.pressOnSwatchOrDefault;
             }
         });
 
@@ -2731,7 +2584,7 @@ LRESULT CALLBACK popupSubclassProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                     Popup& p = afterIt->second;
                     void* iv = p.watchedColorIndex.obj ? p.watchedColorIndex.obj : indexValueOfController(p.entry, p.ctrl);
                     const int32_t idxAfter = ivGetInt(iv);
-                    if (!p.watchedColorIndex.obj || idxAfter == idxBefore) {
+                    if (custom::logic::swatchPressNeedsManualFollow(p.watchedColorIndex.obj != nullptr, idxBefore, idxAfter)) {
                         syncPopupEditRow(p, false);
                         const uint32_t argb = resolveFollowedColor(p, hitSlot, false);
                         syncPickerToFollowedColor(p, argb);
@@ -2925,33 +2778,38 @@ void rowValueChanged(void* user, CuController c, int tag)
             bool needsWrite = false;
             const auto res = p.edit.onHexInput(text, argb, needsWrite);
             if (res == custom::logic::HexInputResult::Invalid) return; // invalid hex: text kept, picker unchanged
-            if (res == custom::logic::HexInputResult::Unchanged) {
-                // Focus/blur or Enter on an unchanged start colour stays untouched (no apply, no History step).
-                if ((GetKeyState(VK_RETURN) & 0x8000) != 0) {
-                    endPopupPreview(p, "hex-enter-unchanged");
-                    schedulePopupClose(id);
-                }
-                return;
-            }
             if (needsWrite && p.picker.vc && p.picker.model) {
                 uint32_t writtenTag8 = argb;
                 custom::picker::writeExactArgb(p.picker.vc, p.picker.model, argb, writtenTag8);
                 p.edit.markOwnModelWrite(writtenTag8);
             }
-            // Pressing Enter in the Hex field commits and applies the valid colour immediately.
-            if ((GetKeyState(VK_RETURN) & 0x8000) != 0) {
+            const bool enterDown = (GetKeyState(VK_RETURN) & 0x8000) != 0;
+            switch (custom::logic::decideHexCommit(res, enterDown, p.pressOnSwatchOrDefault)) {
+            case custom::logic::HexCommitAction::Ignore:
+                // Focus/blur on an unchanged start colour stays untouched (no apply, no History step).
+                break;
+            case custom::logic::HexCommitAction::CloseUntouched:
+                // Enter on an unchanged start colour: still no apply, no History step.
+                endPopupPreview(p, "hex-enter-unchanged");
+                schedulePopupClose(id);
+                break;
+            case custom::logic::HexCommitAction::ApplyAndClose:
+                // Pressing Enter in the Hex field commits and applies the valid colour immediately.
                 endPopupPreview(p, "hex-enter-ok");
                 applyOkForPopup(p);
                 schedulePopupClose(id);
-            } else if (p.pressOnSwatchOrDefault) {
+                break;
+            case custom::logic::HexCommitAction::HoldNoPreview:
                 // A commit on focus loss caused by a swatch or Default press: that press restores the
                 // preview before Cubase applies it, so do not start a new one under it. (Commits caused by
                 // input outside the popup or by leaving Cubase are held by the gate in updatePopupPreview.)
                 if (H) {
                     H->log(H, CU_LOG_DEBUG, "custom: popup #%d hex committed by a swatch/Default press: no preview", p.id);
                 }
-            } else {
+                break;
+            case custom::logic::HexCommitAction::UpdatePreview:
                 updatePopupPreview(p, argb);
+                break;
             }
             return;
         }
@@ -2959,11 +2817,12 @@ void rowValueChanged(void* user, CuController c, int tag)
         if (g_syncing) return;
         if (!H->valueGetBool(c, tag)) return; // act once on press
 
-        if (tag == kTagOk) {
+        const custom::logic::RowButton button = custom::logic::rowButtonOfTag(tag);
+        if (button == custom::logic::RowButton::Ok) {
             // Mandatory restore-before-OK: Cubase's OK apply must record the true original colour for Ctrl+Z.
             endPopupPreview(p, "ok");
             applyOkForPopup(p);
-        } else if (tag == kTagReplace) {
+        } else if (button == custom::logic::RowButton::Replace) {
             uint32_t tag8 = 0;
             int hsv[3]{};
             const bool modelOk = p.picker.model && custom::picker::readState(p.picker.model, tag8, hsv);
@@ -2972,16 +2831,21 @@ void rowValueChanged(void* user, CuController c, int tag)
             // Restore preview before reading targetSlot and replacing the slot so 'Colr' never shadows the slot.
             endPopupPreview(p, "replace");
             syncPopupEditRow(p, false);
-            if (!p.editRow.enabled) return;
-            if (hasEdit) {
+            const custom::logic::RowButtonOutcome outcome =
+                custom::logic::rowButtonOutcome(button, p.editRow.enabled, hasEdit);
+            if (outcome == custom::logic::RowButtonOutcome::KeepOpen) return;
+            if (outcome == custom::logic::RowButtonOutcome::ActAndClose) {
                 void* pal = paletteOfController(p.ctrl);
                 replacePaletteSlotUndoable(pal, p.editRow.targetSlot, argb);
             }
-        } else if (tag == kTagDelete) {
+        } else if (button == custom::logic::RowButton::Delete) {
             // Restore preview before Delete remaps 'Farb' indices across the project.
             endPopupPreview(p, "delete");
             syncPopupEditRow(p, false);
-            if (!p.editRow.enabled) return;
+            if (custom::logic::rowButtonOutcome(button, p.editRow.enabled, false) ==
+                custom::logic::RowButtonOutcome::KeepOpen) {
+                return;
+            }
             void* pal = paletteOfController(p.ctrl);
             deletePaletteSlotUndoable(p.entry, p.ctrl, pal, p.editRow.targetSlot);
         } else {
@@ -3142,11 +3006,9 @@ CuView pickerViewFactory(void*, const CuSkinViewSite* site)
         void* pal = paletteOfController(ctrl);
         if (!pal) return;
 
-        uint32_t startArgb = 0xFF808080u;
+        uint32_t startArgb = custom::logic::kFallbackStartArgb;
         int32_t targetSlot = -1;
         resolveEntryStart(entry, ctrl, pal, startArgb, targetSlot);
-
-        const bool entryHasWhiteFrame = (entry != EntryKind::Apply);
 
         custom::picker::Instance inst{};
         if (!custom::picker::createController(startArgb, inst)) {
@@ -3161,9 +3023,7 @@ CuView pickerViewFactory(void*, const CuSkinViewSite* site)
         p.entry = entry;
         p.ctrl = ctrl;
         // Newly created native push-buttons start active; buttonsViewFactory syncs them to the live slot.
-        p.editRow.entryHasWhiteFrame = entryHasWhiteFrame;
-        p.editRow.targetSlot = entryHasWhiteFrame ? targetSlot : -1;
-        p.editRow.enabled = true;
+        p.editRow = custom::logic::initialEditRowState(entry, targetSlot);
         p.picker = inst;
         g_popups[id] = p;
         g_byVc[inst.vc] = id;
@@ -3440,13 +3300,21 @@ bool resolveCoreSymbols(std::string& missing)
     g_sym.preparerDtor   = reinterpret_cast<PreparerDtorFn>(H->resolve("MCommandPreparer::dtor"));
     g_sym.preparerCommit = reinterpret_cast<PreparerCommitFn>(H->resolve("MCommandPreparer::commit"));
 
-    const bool hasUndoApi = CU_HOST_HAS_FN(H, undoPush) && CU_HOST_HAS_FN(H, undoGroupBegin) &&
-                            CU_HOST_HAS_FN(H, undoGroupEnd) && CU_HOST_HAS_FN(H, undoGroupAbort) &&
-                            CU_HOST_HAS_FN(H, undoInProgress);
-    const bool hasEditSyms = g_sym.palRemoveAt && g_sym.palSetColor && g_sym.palSetName &&
-                             g_sym.traversalCtor && g_sym.preparerCtor && g_sym.preparerDtor &&
-                             g_sym.preparerCommit;
-    g_editSlotReady = hasUndoApi && hasEditSyms && CU_HOST_HAS_FN(H, colorSetPageRefresh);
+    custom::logic::EditSlotPrereqs editPrereqs;
+    editPrereqs.undoPush = CU_HOST_HAS_FN(H, undoPush);
+    editPrereqs.undoGroupBegin = CU_HOST_HAS_FN(H, undoGroupBegin);
+    editPrereqs.undoGroupEnd = CU_HOST_HAS_FN(H, undoGroupEnd);
+    editPrereqs.undoGroupAbort = CU_HOST_HAS_FN(H, undoGroupAbort);
+    editPrereqs.undoInProgress = CU_HOST_HAS_FN(H, undoInProgress);
+    editPrereqs.removeAt = g_sym.palRemoveAt != nullptr;
+    editPrereqs.setColor = g_sym.palSetColor != nullptr;
+    editPrereqs.setName = g_sym.palSetName != nullptr;
+    editPrereqs.traversalCtor = g_sym.traversalCtor != nullptr;
+    editPrereqs.preparerCtor = g_sym.preparerCtor != nullptr;
+    editPrereqs.preparerDtor = g_sym.preparerDtor != nullptr;
+    editPrereqs.preparerCommit = g_sym.preparerCommit != nullptr;
+    editPrereqs.colorSetPageRefresh = CU_HOST_HAS_FN(H, colorSetPageRefresh);
+    g_editSlotReady = custom::logic::editSlotReady(editPrereqs);
 
     // Optional live-preview symbols (B2 direct 'Colr' path; missing -> live preview off while 0.1.3 stays active).
     // Fast-path verifies the exact byte pattern at the known offset from an already-resolved neighbor symbol
@@ -3474,11 +3342,20 @@ bool resolveCoreSymbols(std::string& missing)
     g_sym.updateColorSpec = reinterpret_cast<UpdateColorSpecFn>(resolvePatternNear(
         reinterpret_cast<void*>(g_sym.evGetResolvedColor), 0x29F0,
         "40 53 48 83 EC 40 48 8B D9 48 8D 54 24 50 E8 FD D5 FF FF 48 8D 0D ? ? ? ? 48 89 4C 24 20"));
-    g_previewReady = g_sym.colorCmdCreate && g_sym.vtMColorCommand && g_sym.vtMMacroCommand &&
-                     g_sym.evSetDirectColor && g_sym.evGetDirectColor && g_sym.cmdExecute &&
-                     g_sym.markListDirty && g_sym.updateColorSpec &&
-                     // restore before swatch / Default clicks needs the hit-test symbols
-                     g_sym.viewGetBounds && g_sym.vtCmdColorCell && g_sym.vtValColorCell;
+    custom::logic::PreviewPrereqs previewPrereqs;
+    previewPrereqs.colorCmdCreate = g_sym.colorCmdCreate != nullptr;
+    previewPrereqs.vtMColorCommand = g_sym.vtMColorCommand != nullptr;
+    previewPrereqs.vtMMacroCommand = g_sym.vtMMacroCommand != nullptr;
+    previewPrereqs.setDirectColor = g_sym.evSetDirectColor != nullptr;
+    previewPrereqs.getDirectColor = g_sym.evGetDirectColor != nullptr;
+    previewPrereqs.cmdExecute = g_sym.cmdExecute != nullptr;
+    previewPrereqs.markListDirty = g_sym.markListDirty != nullptr;
+    previewPrereqs.updateColorSpec = g_sym.updateColorSpec != nullptr;
+    // restore before swatch / Default clicks needs the hit-test symbols
+    previewPrereqs.viewGetBounds = g_sym.viewGetBounds != nullptr;
+    previewPrereqs.vtCmdColorCell = g_sym.vtCmdColorCell != nullptr;
+    previewPrereqs.vtValColorCell = g_sym.vtValColorCell != nullptr;
+    g_previewReady = custom::logic::previewReady(previewPrereqs);
 
     return missing.empty();
 }
@@ -3540,7 +3417,7 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
         return 1;
     }
 
-    if (!host->hostVersion || std::strncmp(host->hostVersion, "16.0.5.", 7) != 0) {
+    if (!custom::logic::isSupportedCubaseVersion(host->hostVersion)) {
         H->log(H, CU_LOG_WARN, "custom: inactive - Cubase %s is not 16.0.5",
                host->hostVersion ? host->hostVersion : "(unknown)");
         return 1;

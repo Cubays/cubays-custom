@@ -5,7 +5,7 @@
 #
 # Reads mod.json next to the calling CMakeLists.txt ("id", "version", optional "dll" / "cubase"),
 # builds <id>.dll with the same ABI settings the loader uses, and stages
-#   ${CUBAYS_MODS_DIST}/<id>/            mod.json, <dll>, README.md, CHANGELOG.md, CHANGELOG.zh-CN.md, skin/ (if present)
+#   ${CUBAYS_MODS_DIST}/<id>/            mod.json, <dll>, README.md, CHANGELOG.md, CHANGELOG.zh-CN.md, skin/ and docs/ (if present)
 #   ${CUBAYS_MODS_DIST}/<id>-<ver>.zip   the same folder zipped, ready for "Install .zip"
 # CUBAYS_MODS_DIST defaults to <top-level source dir>/dist.
 
@@ -127,11 +127,17 @@ function(cubays_add_mod id)
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _ITERATOR_DEBUG_LEVEL=0
     _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A00000C _CRT_SECURE_NO_WARNINGS)
   target_compile_options(${id} PRIVATE /utf-8 /W3 /permissive- /Z7)
-  target_link_options(${id} PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+  # No build-machine path in the DLL: the debug directory names only the PDB file (the PDB itself is still written next to the
+  # DLL; a debugger finds it there or on its symbol path), and __FILE__ is cut at the source, SDK and build folders.
+  # /PDBALTPATH takes the name spelled out because the NMake generator writes the linker's %_PDB% as %%_PDB%%.
+  foreach(_dir "${dir}" "${CUBAYS_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_options(${id} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${_dir}/>)
+  endforeach()
+  target_link_options(${id} PRIVATE /DEBUG /OPT:REF /OPT:ICF /PDBALTPATH:$<TARGET_PDB_FILE_NAME:${id}>)
 
-  # The staged files are link inputs too: editing only mod.json / README.md / a CHANGELOG / skin relinks the DLL
+  # The staged files are link inputs too: editing only mod.json / README.md / a CHANGELOG / skin / docs relinks the DLL
   # as well, so the DLL, its staged copy and the zip always come from the same sources.
-  file(GLOB_RECURSE staged CONFIGURE_DEPENDS LIST_DIRECTORIES false "${dir}/skin/*")
+  file(GLOB_RECURSE staged CONFIGURE_DEPENDS LIST_DIRECTORIES false "${dir}/skin/*" "${dir}/docs/*")
   if(EXISTS "${dir}/README.md")
     list(APPEND staged "${dir}/README.md")
   endif()
@@ -183,6 +189,11 @@ function(cubays_add_mod id)
   if(IS_DIRECTORY "${dir}/skin")
     list(APPEND cmds COMMAND ${CMAKE_COMMAND} -E copy_directory "${dir}/skin" "${out}/skin")
   endif()
+  # The intro page (docs/index.html + media/) travels with the mod: Settings > Mods offers it as "Introduction" (core 1.0.0), and
+  # dist, installs, the release zip and updates all carry it.
+  if(IS_DIRECTORY "${dir}/docs")
+    list(APPEND cmds COMMAND ${CMAKE_COMMAND} -E copy_directory "${dir}/docs" "${out}/docs")
+  endif()
   list(APPEND cmds
     COMMAND ${CMAKE_COMMAND}
             "-DCUBAYS_CLEAN_ZIPS_DIR=${CUBAYS_MODS_DIST}"
@@ -192,7 +203,7 @@ function(cubays_add_mod id)
     COMMAND ${CMAKE_COMMAND} -E chdir "${CUBAYS_MODS_DIST}"
             ${CMAKE_COMMAND} -E tar cf "${CUBAYS_MODS_DIST}/${id}-${ver}.zip" --format=zip "${id}")
   # A target of its own (not POST_BUILD of the DLL): it runs on every build, so a change to mod.json,
-  # README.md, a CHANGELOG or skin/ alone is staged too. build-mod.ps1 -Mod builds both ${id} and ${id}-stage.
+  # README.md, a CHANGELOG, skin/ or docs/ alone is staged too. build-mod.ps1 -Mod builds both ${id} and ${id}-stage.
   add_custom_target(${id}-stage ALL ${cmds} COMMENT "Staging ${id} ${ver}")
   add_dependencies(${id}-stage ${id} ${id}-stage-prep)
 endfunction()

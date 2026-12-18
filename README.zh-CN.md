@@ -1,6 +1,10 @@
 # Custom
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md)
+
+> 译自英文版 a254434，以英文版为准。
+
+带演示的介绍页（英文）：<https://cubays.github.io/cubays-custom/>
 
 在颜色弹窗中嵌入 Cubase 自带取色器、实时颜色预览、Hex 输入框以及自定义色块的删除/替换功能。
 
@@ -16,9 +20,9 @@ Custom 在 Cubase 的四个颜色弹窗入口——**工程 > 彩色化**（`Alt
 
 ## 安装
 
-环境要求：**Cubase 16.0.5**（需使用正版授权 Cubase；Cubays 与 Custom 与 Steinberg 无关联）以及 **Cubays 0.16.3** 或更高版本。
+环境要求：**Cubase 16.0.5**（需使用正版授权 Cubase；Cubays 与 Custom 与 Steinberg 无关联）以及 **Cubays 1.0.0** 或更高版本。
 
-1. 在 Cubase 中打开 **设置 > Mods**（或下部区域的 **Mods** 标签页），点击 **安装 .zip** 并选择 `custom-0.2.0.zip`。
+1. 在 Cubase 中打开 **设置 > Mods**（或下部区域的 **Mods** 标签页），点击 **安装 .zip** 并选择 `custom-1.0.0.zip`。
 2. 或手动将 `custom` 文件夹解压到 `%APPDATA%\Cubays\mods\custom\`。
 
 Custom 不安装任何内联钩子，启用、停用或更新均支持热重载，无需重启 Cubase。

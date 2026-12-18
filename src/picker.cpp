@@ -1,6 +1,7 @@
 #include "picker.h"
 
 #include "hex.h"
+#include "picker_plan.h"
 
 #include <windows.h>
 
@@ -310,7 +311,7 @@ bool createView(Instance& inst, const char* templateName)
     }
 
     inst.view = view;
-    if (after > before && inst.vcOwnedByUs) {
+    if (logic::viewTreeTookReference(before, after) && inst.vcOwnedByUs) {
         // The view tree now holds a reference to ViewController; drop our creation reference.
         inst.vcOwnedByUs = false;
         sehRelease(inst.vc);
@@ -353,20 +354,14 @@ bool writeModelColor(void* vc, void* model, uint32_t argb, bool updateWas,
     // Exact path: set H/S/V for the hue bar and SV square, then exact R/G/B, optionally
     // "was" (Current Color, tag 7), and "now" (New Color, tag 8), with vc+0x40 cleared so
     // ViewController::update does not round now through integer HSV.
-    sehUiSetTagInt(ctn, 4, h);
-    sehUiSetTagInt(ctn, 5, s);
-    sehUiSetTagInt(ctn, 6, v);
-    sehUiSetTagInt(ctn, 1, static_cast<int32_t>((opaque >> 16) & 0xFFu));
-    sehUiSetTagInt(ctn, 2, static_cast<int32_t>((opaque >> 8) & 0xFFu));
-    sehUiSetTagInt(ctn, 3, static_cast<int32_t>(opaque & 0xFFu));
-    if (updateWas) {
-        sehUiSetTagInt(ctn, 7, static_cast<int32_t>(opaque));
+    const logic::PickerModelPlan plan = logic::planPickerModelWrite(argb, h, s, v, updateWas);
+    for (int i = 0; i < plan.count; ++i) {
+        sehUiSetTagInt(ctn, plan.writes[i].tag, plan.writes[i].value);
     }
-    sehUiSetTagInt(ctn, 8, static_cast<int32_t>(opaque));
 
     // Match HSVModel::init / HSVModel::recompute active-state rules for hue (tag 4) and sat (tag 5).
-    sehUiSetTagActive(ctn, 4, s != 0 && v != 0);
-    sehUiSetTagActive(ctn, 5, v != 0);
+    sehUiSetTagActive(ctn, 4, plan.hueActive);
+    sehUiSetTagActive(ctn, 5, plan.satActive);
 
     sehWritePtr(static_cast<char*>(vc) + 0x40, savedWin);
     sehChanged(static_cast<char*>(model) + 0x10, 1);

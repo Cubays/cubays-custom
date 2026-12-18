@@ -1,9 +1,9 @@
 {
   "id": "custom",
   "name": "Custom",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "repo": "Cubays/cubays-custom",
-  "minCubays": "0.16.3",
+  "minCubays": "1.0.0",
   "author": "Cubays",
   "description": {
     "en": "Embeds Cubase's colour picker, live preview, hex input, and custom-slot delete/replace into colour popups.",
