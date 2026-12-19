@@ -1,6 +1,13 @@
-[English](CHANGELOG.md) | 简体中文
+[English](CHANGELOG.md) | 简体中文 | [繁體中文](CHANGELOG.zh-TW.md) | [日本語](CHANGELOG.ja.md)
 
 # 更新日志
+
+## 1.2.0 - 2026-12-19
+
+需要 Cubays 1.2.0 或更高版本。
+
+### 改动
+- 改为仅通过 Cubays 核心颜色服务（`cubays.exp.color`、`cubays.exp.color_popup`、`cubays.exp.skin`）访问 Cubase，不再自带 Cubase 地址，因此 mod 自身不再指定 Cubase 版本（内部改动，用户不会看到任何变化）
 
 ## 1.0.0 - 2026-12-18
 

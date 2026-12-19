@@ -5,9 +5,9 @@
 
 #include "custom_logic.h"
 
-// Palette-slot matching and the rules for Delete / Replace on a user-added slot. Standard library only (plus
-// the CRT's _stricmp, as the old inline name scan): no Cubase, no Windows header, no SDK. The palette itself
-// is read through callables, so a lookup asks for a read only where the old inline code did.
+// Palette-slot matching for an OK apply. Standard library only (plus the CRT's _stricmp, as the old inline name
+// scan): no Cubase, no Windows header, no SDK. The palette itself is read through callables, so a lookup asks
+// for a read only where the old inline code did.
 
 namespace custom::logic {
 
@@ -45,9 +45,5 @@ PaletteSlotDecision resolvePaletteSlot(IndexByArgb&& indexByArgb, IndexByName&& 
     const bool settingsOk = (byArgb < 0 && byName < 0) ? settingsReachable() : true;
     return decidePaletteSlotAction(byArgb, byName, settingsOk);
 }
-
-// Delete / Replace act on the project's own palette. A popup that reports another palette (null = it reports
-// none, accepted) is refused.
-bool popupPaletteMatchesActive(const void* popupPalette, const void* activePalette);
 
 } // namespace custom::logic

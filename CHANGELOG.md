@@ -1,6 +1,13 @@
-English | [简体中文](CHANGELOG.zh-CN.md)
+English | [简体中文](CHANGELOG.zh-CN.md) | [繁體中文](CHANGELOG.zh-TW.md) | [日本語](CHANGELOG.ja.md)
 
 # Changelog
+
+## 1.2.0 - 2026-12-19
+
+Requires Cubays 1.2.0 or later.
+
+### Changed
+- Reach Cubase only through the Cubays core colour services (`cubays.exp.color`, `cubays.exp.color_popup`, `cubays.exp.skin`) instead of its own Cubase addresses, so the mod no longer names a Cubase build itself (internal change, nothing changes for users)
 
 ## 1.0.0 - 2026-12-18
 

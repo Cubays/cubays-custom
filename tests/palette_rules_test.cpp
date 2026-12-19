@@ -131,16 +131,6 @@ void testResolvePaletteSlot()
     CHECK(byArgbCalls == 1 && byNameCalls == 1 && reachCalls == 1);
 }
 
-void testPopupPaletteMatchesActive()
-{
-    int a = 0, b = 0;
-    CHECK(popupPaletteMatchesActive(&a, &a));
-    CHECK(!popupPaletteMatchesActive(&a, &b));           // the popup's palette is not the project's: refused
-    CHECK(popupPaletteMatchesActive(nullptr, &b));       // the popup reports none: the project's is used
-    CHECK(popupPaletteMatchesActive(nullptr, nullptr));
-    CHECK(!popupPaletteMatchesActive(&a, nullptr));      // the project has none (the caller refuses before this)
-}
-
 } // namespace
 
 void runPaletteRulesTests()
@@ -149,5 +139,4 @@ void runPaletteRulesTests()
     RUN_TEST(testFindSlotByName);
     RUN_TEST(testFindSlotByNameScanCap);
     RUN_TEST(testResolvePaletteSlot);
-    RUN_TEST(testPopupPaletteMatchesActive);
 }

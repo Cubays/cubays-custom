@@ -20,9 +20,9 @@ Custom は、Cubase のカラーポップアップを 4 つの入口で拡張し
 
 ## インストール
 
-必要環境：**Cubase 16.0.5**（正規ライセンス版。Cubays と Custom は Steinberg とは無関係です）と **Cubays 1.0.0** 以降。
+必要環境：**Cubase 16.0.10**（正規ライセンス版。Cubays と Custom は Steinberg とは無関係です）と **Cubays 1.2.0** 以降。
 
-1. Cubase の **Settings > Mods**（または Lower Zone の **Mods** タブ）を開いて **Install .zip** をクリックし、`custom-1.0.0.zip` を選びます。
+1. Cubase の **Settings > Mods**（または Lower Zone の **Mods** タブ）を開いて **Install .zip** をクリックし、`custom-1.2.0.zip` を選びます。
 2. または、`custom` フォルダーを `%APPDATA%\Cubays\mods\custom\` に展開します。
 
 Custom はインラインフックをインストールしないため、有効化、無効化、更新は Cubase を再起動せずにホットリロードで反映されます。

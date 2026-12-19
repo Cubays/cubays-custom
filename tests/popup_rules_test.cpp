@@ -8,28 +8,6 @@ namespace {
 
 using namespace custom::logic;
 
-void testClassifyEntryByVtable()
-{
-    int vtApply = 0, vtTrack = 0, vtEvent = 0, vtSelect = 0, vtOther = 0;
-
-    CHECK(classifyEntryByVtable(&vtApply, &vtApply, &vtTrack, &vtEvent, &vtSelect) == EntryKind::Apply);
-    CHECK(classifyEntryByVtable(&vtTrack, &vtApply, &vtTrack, &vtEvent, &vtSelect) == EntryKind::Track);
-    CHECK(classifyEntryByVtable(&vtEvent, &vtApply, &vtTrack, &vtEvent, &vtSelect) == EntryKind::Event);
-    CHECK(classifyEntryByVtable(&vtSelect, &vtApply, &vtTrack, &vtEvent, &vtSelect) == EntryKind::Select);
-
-    // Anything else (PLEColorMenuController, an unrelated controller) is declined.
-    CHECK(classifyEntryByVtable(&vtOther, &vtApply, &vtTrack, &vtEvent, &vtSelect) == EntryKind::None);
-    // An unreadable controller (null vtable) is declined even when a symbol did not resolve (also null).
-    CHECK(classifyEntryByVtable(nullptr, &vtApply, &vtTrack, &vtEvent, &vtSelect) == EntryKind::None);
-    CHECK(classifyEntryByVtable(nullptr, nullptr, nullptr, nullptr, nullptr) == EntryKind::None);
-    // A symbol that did not resolve never matches a real vtable.
-    CHECK(classifyEntryByVtable(&vtTrack, nullptr, nullptr, nullptr, nullptr) == EntryKind::None);
-    CHECK(classifyEntryByVtable(&vtTrack, nullptr, &vtTrack, nullptr, nullptr) == EntryKind::Track);
-    // Same address in two slots: the first kind in the order Apply, Track, Event, Select wins.
-    CHECK(classifyEntryByVtable(&vtApply, &vtApply, &vtApply, &vtApply, &vtApply) == EntryKind::Apply);
-    CHECK(classifyEntryByVtable(&vtEvent, nullptr, &vtEvent, &vtEvent, &vtEvent) == EntryKind::Track);
-}
-
 void testEnumValues()
 {
     // The numeric values are the ones the old inline enums had (they are also what a cast to int shows).
@@ -63,12 +41,6 @@ void testEntryCapabilities()
     CHECK(!deleteResetsEntryIndex(EntryKind::Track));
     CHECK(!deleteResetsEntryIndex(EntryKind::Event));
     CHECK(!deleteResetsEntryIndex(EntryKind::None));
-
-    CHECK(applyPathOfEntry(EntryKind::Apply) == ApplyPath::ApplyIndex);
-    CHECK(applyPathOfEntry(EntryKind::Track) == ApplyPath::SetIndexRaisingMax);
-    CHECK(applyPathOfEntry(EntryKind::Event) == ApplyPath::SetIndexRaisingMax);
-    CHECK(applyPathOfEntry(EntryKind::Select) == ApplyPath::SetIndex);
-    CHECK(applyPathOfEntry(EntryKind::None) == ApplyPath::None);
 }
 
 void testInitialEditRowState()
@@ -214,40 +186,6 @@ void testPopupPress()
     CHECK(!swatchPressNeedsManualFollow(true, INT32_MIN, 5));
 }
 
-void testIndexMaxRules()
-{
-    // Entries 2-3 raise the max before setting a slot that was appended, or one above the current max.
-    CHECK(shouldRaiseIndexMax(true, 5, 100));      // appended: always
-    CHECK(shouldRaiseIndexMax(true, 129, 129));
-    CHECK(!shouldRaiseIndexMax(false, 128, 129));  // below max
-    CHECK(!shouldRaiseIndexMax(false, 129, 129));  // at max
-    CHECK(shouldRaiseIndexMax(false, 130, 129));   // one above max
-    CHECK(shouldRaiseIndexMax(false, 0, INT32_MIN)); // max unreadable (INT32_MIN): raise
-
-    // The raised max is the last slot of the palette, or the slot itself when the count does not exceed it.
-    CHECK(raisedIndexMax(128, 130) == 129);        // count - 1
-    CHECK(raisedIndexMax(128, 129) == 128);        // count == slot + 1: count - 1 == slot
-    CHECK(raisedIndexMax(128, 128) == 128);        // count == slot: slot
-    CHECK(raisedIndexMax(128, 100) == 128);        // count below slot: slot
-    CHECK(raisedIndexMax(128, -1) == 128);         // unreadable count: slot
-    CHECK(raisedIndexMax(0, 1) == 0);
-    CHECK(raisedIndexMax(0, 2) == 1);
-
-    // Entry 1 raises its cached max to count - 1 once at open, when that is above the max.
-    CHECK(!shouldRaiseMaxOnOpen(0, 0));
-    CHECK(!shouldRaiseMaxOnOpen(0, -1));           // an empty palette has no last slot, whatever the max
-    CHECK(!shouldRaiseMaxOnOpen(0, -2));
-    CHECK(!shouldRaiseMaxOnOpen(0, INT32_MIN));    // max unreadable
-    CHECK(!shouldRaiseMaxOnOpen(-1, 0));           // unreadable count
-    CHECK(!shouldRaiseMaxOnOpen(-1, INT32_MIN));
-    CHECK(shouldRaiseMaxOnOpen(1, -1));            // last slot 0 above max -1
-    CHECK(!shouldRaiseMaxOnOpen(1, 0));            // last slot 0 == max 0
-    CHECK(!shouldRaiseMaxOnOpen(129, 128));        // last slot 128 == max
-    CHECK(shouldRaiseMaxOnOpen(129, 127));         // last slot 128 above max 127
-    CHECK(!shouldRaiseMaxOnOpen(129, 129));        // max already above
-    CHECK(shouldRaiseMaxOnOpen(129, INT32_MIN));   // max unreadable
-}
-
 void testColorIndexUpdate()
 {
     int reads = 0, resolves = 0;
@@ -309,65 +247,16 @@ void testColorIndexUpdate()
     }
 }
 
-void testFeatureGates()
-{
-    EditSlotPrereqs e;
-    CHECK(!editSlotReady(e));
-    bool* const editFlags[] = { &e.undoPush, &e.undoGroupBegin, &e.undoGroupEnd, &e.undoGroupAbort, &e.undoInProgress,
-                                &e.removeAt, &e.setColor, &e.setName, &e.traversalCtor, &e.preparerCtor,
-                                &e.preparerDtor, &e.preparerCommit, &e.colorSetPageRefresh };
-    for (bool* f : editFlags) CHECK(!*f);     // nothing is assumed present: every flag starts false
-    for (bool* f : editFlags) *f = true;
-    CHECK(editSlotReady(e));
-    for (bool* f : editFlags) {               // each missing piece alone switches Delete / Replace off
-        *f = false;
-        CHECK(!editSlotReady(e));
-        *f = true;
-    }
-    CHECK(sizeof(editFlags) / sizeof(editFlags[0]) == 13);
-
-    PreviewPrereqs p;
-    CHECK(!previewReady(p));
-    bool* const previewFlags[] = { &p.colorCmdCreate, &p.vtMColorCommand, &p.vtMMacroCommand, &p.setDirectColor,
-                                   &p.getDirectColor, &p.cmdExecute, &p.markListDirty, &p.updateColorSpec,
-                                   &p.viewGetBounds, &p.vtCmdColorCell, &p.vtValColorCell };
-    for (bool* f : previewFlags) CHECK(!*f);  // nothing is assumed present: every flag starts false
-    for (bool* f : previewFlags) *f = true;
-    CHECK(previewReady(p));
-    for (bool* f : previewFlags) {            // each missing symbol alone switches the live preview off
-        *f = false;
-        CHECK(!previewReady(p));
-        *f = true;
-    }
-    CHECK(sizeof(previewFlags) / sizeof(previewFlags[0]) == 11);
-
-    CHECK(isSupportedCubaseVersion("16.0.5.123"));
-    CHECK(isSupportedCubaseVersion("16.0.5.0"));
-    CHECK(isSupportedCubaseVersion("16.0.5."));        // the dot after 5 is part of the prefix
-    CHECK(!isSupportedCubaseVersion("16.0.5"));        // too short: no trailing dot
-    CHECK(!isSupportedCubaseVersion("16.0.50.1"));     // another patch level
-    CHECK(!isSupportedCubaseVersion("16.0.4.9"));
-    CHECK(!isSupportedCubaseVersion("16.0.6.1"));
-    CHECK(!isSupportedCubaseVersion("16.1.5.1"));
-    CHECK(!isSupportedCubaseVersion("15.0.5.1"));
-    CHECK(!isSupportedCubaseVersion(" 16.0.5.1"));
-    CHECK(!isSupportedCubaseVersion(""));
-    CHECK(!isSupportedCubaseVersion(nullptr));
-}
-
 } // namespace
 
 void runPopupRulesTests()
 {
     RUN_TEST(testEnumValues);
-    RUN_TEST(testClassifyEntryByVtable);
     RUN_TEST(testEntryCapabilities);
     RUN_TEST(testInitialEditRowState);
     RUN_TEST(testSyncEditRowObservation);
     RUN_TEST(testDecideHexCommit);
     RUN_TEST(testRowButtons);
     RUN_TEST(testPopupPress);
-    RUN_TEST(testIndexMaxRules);
     RUN_TEST(testColorIndexUpdate);
-    RUN_TEST(testFeatureGates);
 }

@@ -10,7 +10,6 @@ void runPopupRulesTests();
 void runPaletteRulesTests();
 void runStartColorTests();
 void runPreviewRulesTests();
-void runPickerPlanTests();
 
 namespace {
 
@@ -57,19 +56,6 @@ void testHexParser()
     CHECK(formatRgb(0xFF000000u) == "#000000");
     CHECK(formatRgb(0xFFFFFFFFu) == "#FFFFFF");
     CHECK(formatRgb16(0xFF7A3FD2u) == u"#7A3FD2");
-
-    // GTK::Color 16-bit channel packing round-trip.
-    const uint32_t samples[] = { 0xFF000000u, 0xFFFFFFFFu, 0xFF123456u, 0xFFAB00EFu, 0x803366CCu };
-    for (uint32_t s : samples) {
-        const uint64_t g = argbToGtkColor(s);
-        CHECK(gtkColorToArgb(g) == s);
-    }
-    // Check explicit channel layout: R at bits 8..15, G at 24..31, B at 40..47, A at 56..63.
-    const uint64_t g = argbToGtkColor(0xFF123456u);
-    CHECK(((g >> 0) & 0xFFFFu) == 0x1200u);
-    CHECK(((g >> 16) & 0xFFFFu) == 0x3400u);
-    CHECK(((g >> 32) & 0xFFFFu) == 0x5600u);
-    CHECK(((g >> 48) & 0xFFFFu) == 0xFF00u);
 }
 
 void testEditSourceAndUntouchedCancel()
@@ -189,48 +175,6 @@ void testPaletteSlotDecision()
     CHECK(d.action == PaletteSlotAction::RefuseSettingsUnreachable && d.slotIndex == -1);
 }
 
-void testNameTruncationAndIdentityChecks()
-{
-    using namespace custom::logic;
-
-    // Empty and short names.
-    char16_t buf[128]{};
-    CHECK(copyUtf16Truncated(u"", buf, 128) == 0 && buf[0] == u'\0');
-    CHECK(copyUtf16Truncated(u"#22CC88", buf, 128) == 7 && std::u16string_view(buf) == u"#22CC88");
-
-    // Exact cap - 1 length (127 code units) preserved completely.
-    const std::u16string exact127(127, u'A');
-    CHECK(copyUtf16Truncated(exact127, buf, 128) == 127 && std::u16string_view(buf) == exact127);
-
-    // Over-length name (e.g. long custom slot name before Replace) truncated to 127 + NUL.
-    const std::u16string over200 = std::u16string(127, u'B') + std::u16string(73, u'C');
-    CHECK(copyUtf16Truncated(over200, buf, 128) == 127 && std::u16string_view(buf) == std::u16string(127, u'B'));
-
-    // Tiny / zero buffer edge cases.
-    char16_t tiny[1]{ u'X' };
-    CHECK(copyUtf16Truncated(u"hello", tiny, 1) == 0 && tiny[0] == u'\0');
-    CHECK(copyUtf16Truncated(u"hello", tiny, 0) == 0);
-    CHECK(copyUtf16Truncated(u"hello", nullptr, 8) == 0);
-
-    // Surrogate pair at truncation boundary (126 ASCII + surrogate pair U+1F3B5 = 0xD83C 0xDFB5):
-    // must not leave an unpaired high surrogate at index 126.
-    std::u16string withSurrogate(126, u'Z');
-    withSurrogate.push_back(static_cast<char16_t>(0xD83Cu));
-    withSurrogate.push_back(static_cast<char16_t>(0xDFB5u));
-    CHECK(copyUtf16Truncated(withSurrogate, buf, 128) == 126 &&
-          std::u16string_view(buf) == std::u16string(126, u'Z'));
-
-    // Slot identity checks for undo/redo guards.
-    CHECK(slotMatchesExpected(0xFF22CC88u, u"#22CC88", 0xFF22CC88u, u"#22CC88"));
-    CHECK(slotMatchesExpected(0x0022CC88u, u"#22CC88", 0xFF22CC88u, u"#22CC88")); // alpha normalized
-    CHECK(slotMatchesExpected(0xFF112233u, u"\u81EA\u5B9A\u4E49", 0xFF112233u, u"\u81EA\u5B9A\u4E49"));
-    CHECK(!slotMatchesExpected(0xFF22CC89u, u"#22CC88", 0xFF22CC88u, u"#22CC88")); // colour changed
-    CHECK(!slotMatchesExpected(0xFF22CC88u, u"#22cc88", 0xFF22CC88u, u"#22CC88")); // name case changed
-    CHECK(!slotMatchesExpected(0xFF22CC88u, u"Renamed", 0xFF22CC88u, u"#22CC88")); // name changed
-    CHECK(!slotMatchesExpected(0xFF22CC88u, u"", 0xFF22CC88u, u"#22CC88"));        // empty vs named
-    CHECK(!slotMatchesExpected(0xFFAA0000u, u"#AA0000", 0xFF22CC88u, u"#22CC88")); // slot shifted externally
-}
-
 void testDeleteReplaceHelpers()
 {
     using namespace custom::logic;
@@ -259,30 +203,6 @@ void testDeleteReplaceHelpers()
     CHECK(canEnableEditRowForEntry(true, 129, 135, true));
     CHECK(!canEnableEditRowForEntry(true, 128, 128, true));   // out of bounds
     CHECK(!canEnableEditRowForEntry(true, 128, 129, false));  // undo/remap unavailable
-
-    // Delete remap: delIdx -> -1, k > delIdx -> k - 1, k < delIdx -> k, negative -> unchanged.
-    CHECK(remapIndexAfterDelete(-1, 128) == -1);
-    CHECK(remapIndexAfterDelete(0, 128) == 0);
-    CHECK(remapIndexAfterDelete(127, 128) == 127);
-    CHECK(remapIndexAfterDelete(128, 128) == -1);
-    CHECK(remapIndexAfterDelete(129, 128) == 128);
-    CHECK(remapIndexAfterDelete(135, 128) == 134);
-    CHECK(remapIndexAfterDelete(5, -1) == 5);
-
-    // Undo / Redo bounds helpers.
-    CHECK(insertIndexForUndoDelete(128, 128) == 128);
-    CHECK(insertIndexForUndoDelete(128, 130) == 128);
-    CHECK(insertIndexForUndoDelete(135, 128) == -1); // palette shrank externally -> append
-    CHECK(insertIndexForUndoDelete(-1, 128) == -1);
-    CHECK(insertIndexForUndoDelete(128, -1) == -1);
-
-    CHECK(canRemoveSlotAt(128, 129));
-    CHECK(!canRemoveSlotAt(128, 128));
-    CHECK(!canRemoveSlotAt(-1, 129));
-
-    CHECK(canReplaceSlotAt(128, 129));
-    CHECK(!canReplaceSlotAt(128, 128));
-    CHECK(!canReplaceSlotAt(-1, 129));
 }
 
 void testEditRowFollowSelection()
@@ -438,44 +358,9 @@ void testPickerFollowSwatchAndHelpers()
     CHECK(!shouldTriggerUseDefaultReset(wasActive, true, 0) && wasActive);
     // Next real click after re-enable -> triggers again!
     CHECK(shouldTriggerUseDefaultReset(wasActive, true, 0) && wasActive);
-
-    // 5. DIP rect intersection, containment, and client-pixel -> DIP conversion for swatch hit-testing.
-    const DipRect winRect{ 0, 0, 530, 591 };
-    const DipRect cell0{ 12, 32, 37, 57 };
-    const DipRect clipCell = intersectRect(winRect, cell0);
-    CHECK(clipCell.left == 12 && clipCell.top == 32 && clipCell.right == 37 && clipCell.bottom == 57);
-    CHECK(rectContains(clipCell, 12, 32));
-    CHECK(rectContains(clipCell, 36, 56));
-    CHECK(!rectContains(clipCell, 37, 32)); // half-open right edge
-    CHECK(!rectContains(clipCell, 12, 57)); // half-open bottom edge
-    CHECK(!rectContains(clipCell, 11, 32));
-
-    // Scrolled-off cell clipped against scroll viewport produces empty rect and never matches.
-    const DipRect viewport{ 10, 30, 210, 505 };
-    const DipRect scrolledOut{ 10, -70, 210, -45 };
-    const DipRect clippedOut = intersectRect(viewport, scrolledOut);
-    CHECK(!rectContains(clippedOut, 50, -55));
-    CHECK(!rectContains(clippedOut, 50, 35));
-
-    // Partially scrolled cell matches only within visible intersection.
-    const DipRect partial{ 10, 20, 210, 45 };
-    const DipRect clippedPartial = intersectRect(viewport, partial);
-    CHECK(clippedPartial.top == 30 && clippedPartial.bottom == 45);
-    CHECK(!rectContains(clippedPartial, 50, 25));
-    CHECK(rectContains(clippedPartial, 50, 35));
-
-    // Client px -> DIP scaling (125% DPI example from live probe: 662x738 -> 530x591).
-    int32_t dx = -1, dy = -1;
-    CHECK(clientPxToDip(30, 55, 662, 738, 530, 591, dx, dy) && dx == 24 && dy == 44);
-    CHECK(rectContains(clipCell, dx, dy));
-    // Zero / invalid dimensions fail closed.
-    CHECK(!clientPxToDip(30, 55, 0, 738, 530, 591, dx, dy));
-    CHECK(!clientPxToDip(30, 55, 662, 0, 530, 591, dx, dy));
-    CHECK(!clientPxToDip(30, 55, 662, 738, 0, 591, dx, dy));
-    CHECK(!clientPxToDip(30, 55, 662, 738, 530, -1, dx, dy));
 }
 
-void testPreviewStateMachineAndNodeViewport()
+void testPreviewStateMachine()
 {
     using namespace custom::logic;
 
@@ -567,40 +452,6 @@ void testPreviewStateMachineAndNodeViewport()
     CHECK(many.requestRestore() == PreviewAction::Restore);
     CHECK(!many.active && !many.listNotifyPending);
     CHECK(many.onIdlePoll(1210, policy) == PreviewAction::None);
-
-    // 5. Node viewport calculation (matches UView::localToWindow 0x35CEB20 for owned & ownerless nodes,
-    //    including scrolled ColorSelectorList where scrollview bounds[1] is negative).
-    const DipRect rootClip{ 0, 0, 530, 591 };
-    const int32_t scrollFrame[4] = { 10, 40, 210, 500 };  // 200x460 viewport at (10, 40)
-    const int32_t scrollBounds[4] = { 0, -100, 200, 900 }; // scrolled down by 100 DIPs
-    int32_t svOrigX = 0, svOrigY = 0;
-    const DipRect svClip = computeNodeViewport(0, 0, scrollFrame, scrollBounds, rootClip, svOrigX, svOrigY);
-    CHECK(svClip.left == 10 && svClip.top == 40 && svClip.right == 210 && svClip.bottom == 500);
-    CHECK(svOrigX == 10 && svOrigY == -60);
-
-    // Ownerless intermediate layout container inside scrollview (no offset, spans full content height).
-    const int32_t colFrame[4] = { 0, 0, 200, 1000 };
-    const int32_t colBounds[4] = { 0, 0, 200, 1000 };
-    int32_t colOrigX = 0, colOrigY = 0;
-    const DipRect colClip = computeNodeViewport(svOrigX, svOrigY, colFrame, colBounds, svClip, colOrigX, colOrigY);
-    CHECK(colClip.left == 10 && colClip.top == 40 && colClip.right == 210 && colClip.bottom == 500);
-    CHECK(colOrigX == 10 && colOrigY == -60);
-
-    // Row 0 (y=0..24 in content) is scrolled above the viewport (-60..-36) -> clipped empty!
-    const int32_t row0Frame[4] = { 0, 0, 200, 24 };
-    const int32_t zeroBounds[4] = { 0, 0, 200, 24 };
-    int32_t r0x = 0, r0y = 0;
-    const DipRect row0Clip = computeNodeViewport(colOrigX, colOrigY, row0Frame, zeroBounds, colClip, r0x, r0y);
-    CHECK(!rectContains(row0Clip, 50, 45));
-    CHECK(!rectContains(row0Clip, 50, -50));
-
-    // Row 4 (y=96..120 in content) lands at window y=36..60 -> clipped to 40..60!
-    const int32_t row4Frame[4] = { 0, 96, 200, 120 };
-    int32_t r4x = 0, r4y = 0;
-    const DipRect row4Clip = computeNodeViewport(colOrigX, colOrigY, row4Frame, zeroBounds, colClip, r4x, r4y);
-    CHECK(row4Clip.left == 10 && row4Clip.top == 40 && row4Clip.right == 210 && row4Clip.bottom == 60);
-    CHECK(!rectContains(row4Clip, 50, 38)); // above scroll viewport
-    CHECK(rectContains(row4Clip, 50, 45));  // visible lower portion of row 4
 }
 
 void testPreviewInputEndsPreview()
@@ -732,21 +583,6 @@ void testPreviewEngagementAndInputClassification()
     e.onPopupShown();
     e.onInput(B, false, false, false);               // a press outside that does not end previews: no change
     CHECK(e.allowsPreview(true));
-
-    // Byte pattern parser (resolvePatternNear).
-    uint8_t bytes[8]{};
-    uint8_t mask[8]{};
-    CHECK(parseBytePattern("48 8B ? 05", bytes, mask, 8) == 4);
-    CHECK(bytes[0] == 0x48 && bytes[1] == 0x8B && bytes[3] == 0x05);
-    CHECK(mask[0] == 1 && mask[1] == 1 && mask[2] == 0 && mask[3] == 1);
-    CHECK(parseBytePattern("  e8 ?? ?\tff ", bytes, mask, 8) == 4);
-    CHECK(bytes[0] == 0xE8 && mask[1] == 0 && mask[2] == 0 && bytes[3] == 0xFF);
-    CHECK(parseBytePattern("48 8G", bytes, mask, 8) == 0);   // bad digit
-    CHECK(parseBytePattern("48 8", bytes, mask, 8) == 0);    // half a byte
-    CHECK(parseBytePattern("", bytes, mask, 8) == 0);
-    CHECK(parseBytePattern("   ", bytes, mask, 8) == 0);
-    CHECK(parseBytePattern(nullptr, bytes, mask, 8) == 0);
-    CHECK(parseBytePattern("01 02 03", bytes, mask, 2) == 2); // stops at the capacity
 }
 
 } // namespace
@@ -756,11 +592,10 @@ int main()
     RUN_TEST(testHexParser);
     RUN_TEST(testEditSourceAndUntouchedCancel);
     RUN_TEST(testPaletteSlotDecision);
-    RUN_TEST(testNameTruncationAndIdentityChecks);
     RUN_TEST(testDeleteReplaceHelpers);
     RUN_TEST(testEditRowFollowSelection);
     RUN_TEST(testPickerFollowSwatchAndHelpers);
-    RUN_TEST(testPreviewStateMachineAndNodeViewport);
+    RUN_TEST(testPreviewStateMachine);
     RUN_TEST(testPreviewInputEndsPreview);
     RUN_TEST(testRestoreEchoGuardAndThrottleBoundaries);
     RUN_TEST(testPreviewEngagementAndInputClassification);
@@ -768,7 +603,6 @@ int main()
     runPaletteRulesTests();
     runStartColorTests();
     runPreviewRulesTests();
-    runPickerPlanTests();
 
     std::printf("custom-selftest: %d passed, %d failed (%d test functions)\n",
                 selftest::g_pass, selftest::g_fail, selftest::g_tests);

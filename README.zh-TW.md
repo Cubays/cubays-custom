@@ -20,9 +20,9 @@ Custom 擴充了 Cubase 的顏色彈出視窗，涵蓋四個入口——**工程
 
 ## 安裝
 
-需求：**Cubase 16.0.5**（正版授權；Cubays 與 Custom 均與 Steinberg 無關聯）以及 **Cubays 1.0.0** 或更新版本。
+需求：**Cubase 16.0.10**（正版授權；Cubays 與 Custom 均與 Steinberg 無關聯）以及 **Cubays 1.2.0** 或更新版本。
 
-1. 開啟 Cubase 的 **設置 > Mods**（或下部區域的 **Mods** 分頁），按一下 **安裝 .zip**，然後選擇 `custom-1.0.0.zip`。
+1. 開啟 Cubase 的 **設置 > Mods**（或下部區域的 **Mods** 分頁），按一下 **安裝 .zip**，然後選擇 `custom-1.2.0.zip`。
 2. 或將 `custom` 資料夾解壓縮到 `%APPDATA%\Cubays\mods\custom\`。
 
 Custom 不安裝任何行內掛鉤，因此啟用、停用或更新都會熱重載，不需重新啟動 Cubase。

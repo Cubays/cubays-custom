@@ -64,7 +64,6 @@
 						<push-button name="replace" title="Replace"/>
 					</locale>
 				</container>
-				<view name="custom.ButtonsInit"/>
 			</locale>
 		</container>
 	</template>

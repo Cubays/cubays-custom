@@ -1,19 +1,6 @@
 #include "popup_rules.h"
 
-#include <cstring>
-
 namespace custom::logic {
-
-EntryKind classifyEntryByVtable(const void* vtable, const void* applyVt, const void* trackVt,
-                                const void* eventVt, const void* selectVt)
-{
-    if (!vtable) return EntryKind::None;
-    if (vtable == applyVt) return EntryKind::Apply;
-    if (vtable == trackVt) return EntryKind::Track;
-    if (vtable == eventVt) return EntryKind::Event;
-    if (vtable == selectVt) return EntryKind::Select;
-    return EntryKind::None;
-}
 
 bool entrySupportsLivePreview(EntryKind entry)
 {
@@ -95,59 +82,9 @@ bool swatchPressNeedsManualFollow(bool hasWatchedIndex, int32_t indexBefore, int
     return !hasWatchedIndex || indexAfter == indexBefore;
 }
 
-ApplyPath applyPathOfEntry(EntryKind entry)
-{
-    switch (entry) {
-    case EntryKind::Apply:
-        return ApplyPath::ApplyIndex;
-    case EntryKind::Track:
-    case EntryKind::Event:
-        return ApplyPath::SetIndexRaisingMax;
-    case EntryKind::Select:
-        return ApplyPath::SetIndex;
-    case EntryKind::None:
-        break;
-    }
-    return ApplyPath::None;
-}
-
-bool shouldRaiseIndexMax(bool wasAppended, int32_t slotIndex, int32_t currentMax)
-{
-    return wasAppended || slotIndex > currentMax;
-}
-
-int32_t raisedIndexMax(int32_t slotIndex, int32_t paletteCount)
-{
-    return (paletteCount > slotIndex) ? (paletteCount - 1) : slotIndex;
-}
-
-bool shouldRaiseMaxOnOpen(int32_t paletteCount, int32_t currentMax)
-{
-    return paletteCount > 0 && paletteCount - 1 > currentMax;
-}
-
 bool deleteResetsEntryIndex(EntryKind entry)
 {
     return entry == EntryKind::Select;
-}
-
-bool editSlotReady(const EditSlotPrereqs& p)
-{
-    return p.undoPush && p.undoGroupBegin && p.undoGroupEnd && p.undoGroupAbort && p.undoInProgress &&
-           p.removeAt && p.setColor && p.setName && p.traversalCtor && p.preparerCtor && p.preparerDtor &&
-           p.preparerCommit && p.colorSetPageRefresh;
-}
-
-bool previewReady(const PreviewPrereqs& p)
-{
-    return p.colorCmdCreate && p.vtMColorCommand && p.vtMMacroCommand && p.setDirectColor && p.getDirectColor &&
-           p.cmdExecute && p.markListDirty && p.updateColorSpec && p.viewGetBounds && p.vtCmdColorCell &&
-           p.vtValColorCell;
-}
-
-bool isSupportedCubaseVersion(const char* hostVersion)
-{
-    return hostVersion && std::strncmp(hostVersion, "16.0.5.", 7) == 0;
 }
 
 } // namespace custom::logic

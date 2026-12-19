@@ -6,10 +6,10 @@
 #include "custom_logic.h"
 
 // Decisions about the colour popup itself: which popup kind is open and what each kind allows, what the
-// Hex field, the OK / Cancel / Delete / Replace buttons and a swatch press do, how a followed colour-index
-// change is filtered, and which features the resolved Cubase symbols switch on. Standard library only: no
-// Cubase, no Windows header, no SDK. Cubase reads are passed in as values or as lazy callables, so a rule
-// asks for a read only where the old inline code did.
+// Hex field, the OK / Cancel / Delete / Replace buttons and a swatch press do, and how a followed
+// colour-index change is filtered. Standard library only: no Cubase, no Windows header, no SDK. Cubase
+// reads are passed in as values or as lazy callables, so a rule asks for a read only where the old inline
+// code did.
 
 namespace custom::logic {
 
@@ -22,11 +22,6 @@ enum class EntryKind {
     Event  = 3, // MEventColorController (Color tool modifier-click on an event)
     Select = 4, // SelectColorFromColorSetPopupController (Add Track dialog & helper callers)
 };
-
-// Maps a controller's primary vtable pointer to its popup kind. A null vtable, or one that is none of the four
-// given (a null one never matches: its symbol did not resolve), is None: the popup is declined.
-EntryKind classifyEntryByVtable(const void* vtable, const void* applyVt, const void* trackVt,
-                                const void* eventVt, const void* selectVt);
 
 // Live colour preview runs on Colorize, track and event popups (not on Add Track).
 bool entrySupportsLivePreview(EntryKind entry);
@@ -111,25 +106,7 @@ PopupPressDecision decidePopupPress(const PopupHitResult& hit);
 // no watcher, or the index did not change across Cubase's handling of the press.
 bool swatchPressNeedsManualFollow(bool hasWatchedIndex, int32_t indexBefore, int32_t indexAfter);
 
-// ---------------------------------------------------------------- Applying a slot
-enum class ApplyPath {
-    None,               // declined popup: nothing to apply
-    ApplyIndex,         // Entry 1: Cubase's ApplyColorPopup::applyIndex
-    SetIndexRaisingMax, // Entries 2-3: raise the index max when needed, then set the index
-    SetIndex,           // Entry 4: set the index (its max already equals the palette count)
-};
-ApplyPath applyPathOfEntry(EntryKind entry);
-
-// Entries 2-3 clamp a slot above the index max: raise it first for a slot appended in this popup or above max.
-bool shouldRaiseIndexMax(bool wasAppended, int32_t slotIndex, int32_t currentMax);
-
-// The raised max: the last palette slot, or the slot itself when the palette count is not above it.
-int32_t raisedIndexMax(int32_t slotIndex, int32_t paletteCount);
-
-// Entry 1's cached tag-1 max is the palette count at open: raise it to count - 1 before watching, so clicking
-// slots appended later is not clamped. True when the palette is non-empty and its last slot exceeds the max.
-bool shouldRaiseMaxOnOpen(int32_t paletteCount, int32_t currentMax);
-
+// ---------------------------------------------------------------- Deleting a slot
 // Add Track keeps its own colour index outside the project: after a delete it is reset to Default.
 bool deleteResetsEntryIndex(EntryKind entry);
 
@@ -160,43 +137,5 @@ ColorIndexUpdate decideColorIndexUpdate(bool previewActive, bool& suppressMaxEch
     update.argb = argb;
     return update;
 }
-
-// ---------------------------------------------------------------- Feature gates
-// Everything Delete / Replace needs: the Edit History API, the palette edit symbols, the Settings page refresh.
-struct EditSlotPrereqs {
-    bool undoPush = false;
-    bool undoGroupBegin = false;
-    bool undoGroupEnd = false;
-    bool undoGroupAbort = false;
-    bool undoInProgress = false;
-    bool removeAt = false;
-    bool setColor = false;
-    bool setName = false;
-    bool traversalCtor = false;
-    bool preparerCtor = false;
-    bool preparerDtor = false;
-    bool preparerCommit = false;
-    bool colorSetPageRefresh = false;
-};
-bool editSlotReady(const EditSlotPrereqs& p);
-
-// Everything the live preview needs; one missing symbol switches the whole preview off.
-struct PreviewPrereqs {
-    bool colorCmdCreate = false;
-    bool vtMColorCommand = false;
-    bool vtMMacroCommand = false;
-    bool setDirectColor = false;
-    bool getDirectColor = false;
-    bool cmdExecute = false;
-    bool markListDirty = false;
-    bool updateColorSpec = false;
-    bool viewGetBounds = false;  // restore before swatch / Default clicks needs the hit-test symbols
-    bool vtCmdColorCell = false;
-    bool vtValColorCell = false;
-};
-bool previewReady(const PreviewPrereqs& p);
-
-// Custom runs on Cubase 16.0.5 only: the host version must start with "16.0.5." (the build number follows).
-bool isSupportedCubaseVersion(const char* hostVersion);
 
 } // namespace custom::logic

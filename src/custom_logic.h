@@ -75,14 +75,6 @@ struct PaletteSlotDecision {
 PaletteSlotDecision decidePaletteSlotAction(int32_t indexByArgb, int32_t indexByName,
                                             bool settingsPageReachable);
 
-// Copies up to cap - 1 UTF-16 code units from src into dst with a trailing NUL,
-// avoiding splitting a trailing UTF-16 surrogate pair. Returns code units written (excluding NUL).
-size_t copyUtf16Truncated(std::u16string_view src, char16_t* dst, size_t cap);
-
-// Checks whether a palette slot's current (argb, name) matches the expected state recorded for undo/redo.
-bool slotMatchesExpected(uint32_t currentArgb, std::u16string_view currentName,
-                         uint32_t expectedArgb, std::u16string_view expectedName);
-
 // Returns true iff the Delete / Replace buttons may be enabled for the popup's current target slot.
 // Only enabled for slots added after the 128 presets (>= 128, within palette bounds) when undo + remap are available.
 bool canEditPaletteSlot(int32_t targetSlot, int32_t paletteCount, bool undoAndRemapReady);
@@ -118,33 +110,6 @@ bool paletteCountChanged(int32_t& lastCount, int32_t currentCount);
 // delivery, so observedVal is 0 when the update arrives; active-flag flips come from IValue::setActive
 // (e.g. Entry 1 selection changes) and are ignored.
 bool shouldTriggerUseDefaultReset(bool& wasActive, bool isActiveNow, int32_t observedVal);
-
-struct DipRect {
-    int32_t left = 0;
-    int32_t top = 0;
-    int32_t right = 0;
-    int32_t bottom = 0;
-};
-
-// Intersects two DIP rectangles; returns an empty rect (right <= left || bottom <= top) if disjoint.
-DipRect intersectRect(const DipRect& a, const DipRect& b);
-
-// Returns true iff (x, y) lies inside the half-open rect [left, right) x [top, bottom).
-bool rectContains(const DipRect& r, int32_t x, int32_t y);
-
-// Converts Win32 client pixel coordinates into UWindow DIP coordinates using client and UView sizes.
-// Returns false if any dimension is non-positive.
-bool clientPxToDip(int32_t pxX, int32_t pxY, int32_t clientW, int32_t clientH,
-                   int32_t winDipW, int32_t winDipH, int32_t& outDipX, int32_t& outDipY);
-
-// Computes a UI::View node's clipped viewport rectangle and child coordinate origin in window DIPs,
-// matching UView::localToWindow (0x35CEB20: adds frame[0..1] + bounds[0..1] per level).
-// Works identically for nodes with or without an owning UView, including scrolled containers whose
-// bounds[0..1] carry a negative scroll offset.
-DipRect computeNodeViewport(int32_t parentOrigX, int32_t parentOrigY,
-                            const int32_t frame[4], const int32_t bounds[4],
-                            const DipRect& parentClip,
-                            int32_t& outChildOrigX, int32_t& outChildOrigY);
 
 // Live colour preview state machine (direct per-target 'Colr' ARGB without Edit History).
 enum class PreviewAction {
@@ -275,23 +240,5 @@ struct RestoreEchoGuard {
     void disarm() { armed = false; }
     bool consume(int32_t observedValue, uint32_t observedArgb);
 };
-
-// Parses a space-separated byte pattern ("48 8B ? 05", '?' = any byte) into bytes + mask (mask 0 = any).
-// Returns the byte count (at most `cap`), 0 when the pattern is empty or a byte is not two hex digits.
-size_t parseBytePattern(const char* pattern, uint8_t* bytes, uint8_t* mask, size_t cap);
-
-// Computes the remapped colour index for a track/event when palette slot `deletedSlot` is removed:
-//   oldIdx == deletedSlot -> -1 (default colour)
-//   oldIdx >  deletedSlot -> oldIdx - 1
-//   oldIdx <  deletedSlot -> oldIdx (unchanged; negative indices stay unchanged)
-int32_t remapIndexAfterDelete(int32_t oldIdx, int32_t deletedSlot);
-
-// Computes the insertion index for Undo of a palette delete given the current palette count.
-// Returns savedSlotIdx if in [0, currentPaletteCount], else -1 (append).
-int32_t insertIndexForUndoDelete(int32_t savedSlotIdx, int32_t currentPaletteCount);
-
-// Bounds checks for Redo of palette delete and Undo/Redo of in-place palette replace.
-bool canRemoveSlotAt(int32_t slotIdx, int32_t currentPaletteCount);
-bool canReplaceSlotAt(int32_t slotIdx, int32_t currentPaletteCount);
 
 } // namespace custom::logic

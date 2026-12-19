@@ -20,9 +20,9 @@ Custom 在 Cubase 的四个颜色弹窗入口——**工程 > 彩色化**（`Alt
 
 ## 安装
 
-环境要求：**Cubase 16.0.5**（需使用正版授权 Cubase；Cubays 与 Custom 与 Steinberg 无关联）以及 **Cubays 1.0.0** 或更高版本。
+环境要求：**Cubase 16.0.10**（需使用正版授权 Cubase；Cubays 与 Custom 与 Steinberg 无关联）以及 **Cubays 1.2.0** 或更高版本。
 
-1. 在 Cubase 中打开 **设置 > Mods**（或下部区域的 **Mods** 标签页），点击 **安装 .zip** 并选择 `custom-1.0.0.zip`。
+1. 在 Cubase 中打开 **设置 > Mods**（或下部区域的 **Mods** 标签页），点击 **安装 .zip** 并选择 `custom-1.2.0.zip`。
 2. 或手动将 `custom` 文件夹解压到 `%APPDATA%\Cubays\mods\custom\`。
 
 Custom 不安装任何内联钩子，启用、停用或更新均支持热重载，无需重启 Cubase。

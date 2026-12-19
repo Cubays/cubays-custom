@@ -67,22 +67,4 @@ std::u16string formatRgb16(uint32_t argb)
     return out;
 }
 
-uint64_t argbToGtkColor(uint32_t argb)
-{
-    const uint64_t r = (argb >> 16) & 0xFFu;
-    const uint64_t g = (argb >> 8) & 0xFFu;
-    const uint64_t b = argb & 0xFFu;
-    const uint64_t a = (argb >> 24) & 0xFFu;
-    return (r << 8) | ((g << 8) << 16) | ((b << 8) << 32) | ((a << 8) << 48);
-}
-
-uint32_t gtkColorToArgb(uint64_t gtkColor)
-{
-    const uint32_t r = static_cast<uint32_t>((gtkColor >> 8) & 0xFFu);
-    const uint32_t g = static_cast<uint32_t>((gtkColor >> 24) & 0xFFu);
-    const uint32_t b = static_cast<uint32_t>((gtkColor >> 40) & 0xFFu);
-    const uint32_t a = static_cast<uint32_t>((gtkColor >> 56) & 0xFFu);
-    return (a << 24) | (r << 16) | (g << 8) | b;
-}
-
 } // namespace custom::hex

@@ -1,15 +1,15 @@
 {
   "id": "custom",
   "name": "Custom",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "repo": "Cubays/cubays-custom",
-  "minCubays": "1.0.0",
+  "minCubays": "1.2.0",
   "author": "Cubays",
   "description": {
     "en": "Embeds Cubase's colour picker, live preview, hex input, and custom-slot delete/replace into colour popups.",
     "zh": "在颜色弹窗中嵌入 Cubase 自带取色器、实时颜色预览、Hex 输入框以及自定义色块的删除/替换功能。"
   },
-  "cubase": ["16.0.5"],
+  "cubase": [],
   "dll": "custom.dll",
   "skin": ["skin/custom.xml"]
 }
