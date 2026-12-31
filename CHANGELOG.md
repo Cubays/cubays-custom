@@ -2,6 +2,15 @@ English | [简体中文](CHANGELOG.zh-CN.md) | [繁體中文](CHANGELOG.zh-TW.md
 
 # Changelog
 
+## 1.2.1 - 2026-12-23
+
+### Changed
+- Require Cubays 1.3.0 or later
+
+### Added
+- Show a transparent picture of your own, such as a standing character, behind the events of the Project window and the notes of the Key Editor; it stays in place while you scroll, zoom or play (Settings > Mods > Custom > Import Picture…)
+- Keep several pictures and switch between them with one click, each with its own size and place; set the opacity, and switch the picture on or off for each of the two windows
+
 ## 1.2.0 - 2026-12-19
 
 Requires Cubays 1.2.0 or later.

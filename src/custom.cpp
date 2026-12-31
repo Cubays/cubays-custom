@@ -1,4 +1,4 @@
-// Custom mod 1.2.0: embeds Cubase's colour picker, hex input, OK / Cancel, and
+// Custom mod 1.2.1: embeds Cubase's colour picker, hex input, OK / Cancel, and
 // an always-shown Delete / Replace row into Cubase's four colour popups via the
 // core gen-4 skin-extension API and the core colour services (cubays.exp.color,
 // cubays.exp.color_popup, cubays.exp.skin: no Cubase internal is touched here),
@@ -7,6 +7,7 @@
 // click outside / OK / Delete / Replace / swatch click / selection change / error /
 // hot reload. Hook-free (hot-reloadable): the only hooks are Win32 ones (a message
 // hook and a popup window subclass). UI thread only.
+// The figure behind events and notes is a feature of its own: figures.cpp.
 
 #include <windows.h>
 #include <commctrl.h>
@@ -28,6 +29,7 @@
 #include <cubays/service_skin.h>
 
 #include "custom_logic.h"
+#include "figures.h"
 #include "hex.h"
 #include "palette_rules.h"
 #include "popup_rules.h"
@@ -50,6 +52,7 @@ int g_extHandle = 0;
 int g_pickerViewHandle = 0;
 int g_buttonsViewHandle = 0;
 int g_eventToken = 0;
+int g_settingToken = 0;
 
 // Timer window for model -> hex polling (only active while >= 1 popup is open).
 constexpr wchar_t kMsgWndClass[] = L"CubaysCustomPollWnd";
@@ -1665,6 +1668,11 @@ LRESULT CALLBACK pollWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         runFaultContained("poll", [&] { pollModels(); });
         return 0;
     }
+    if (msg == WM_TIMER && wp == custom::figures::kTimerId) {
+        if (g_faulted || g_unloaded) KillTimer(hwnd, custom::figures::kTimerId);
+        else runFaultContained("figure", [&] { custom::figures::onTimer(); });
+        return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -1676,6 +1684,12 @@ void onHostEvent(void*, CuEvent ev)
             restoreAllPreviews(ev == CU_EVENT_SHUTDOWN ? "host-shutdown" : "project-changed");
         }
     });
+}
+
+void onSettingChanged(void*, const char* key)
+{
+    if (g_faulted) return;
+    runFaultGuarded([&] { custom::figures::onSetting(key); });
 }
 
 // Runs at a fault: from runFaultGuarded's __finally (a fault in a callback the core guards; the core stops
@@ -1720,6 +1734,7 @@ void deferredFaultCleanup()
         if (popup && g_popupApi) g_popupApi->detach(popup);
     }
     g_byPicker.clear();
+    custom::figures::stop();
     if (H) {
         H->log(H, CU_LOG_ERROR,
                "custom: fault in %s (0x%08lX) caught; previews restored, Custom stays off until it is reloaded",
@@ -1744,6 +1759,7 @@ void cleanupRegistrations()
         if (g_eventToken > 0 && CU_HOST_HAS_FN(H, unsubscribe)) {
             H->unsubscribe(g_eventToken);
         }
+        if (g_settingToken > 0) H->settingUnsubscribe(g_settingToken);
         if (g_extHandle > 0 && CU_HOST_HAS_FN(H, skinTemplateRemove)) {
             H->skinTemplateRemove(H, g_extHandle);
         }
@@ -1755,6 +1771,7 @@ void cleanupRegistrations()
         }
     }
     g_eventToken = 0;
+    g_settingToken = 0;
     g_extHandle = 0;
     g_pickerViewHandle = 0;
     g_buttonsViewHandle = 0;
@@ -1916,9 +1933,14 @@ extern "C" CU_EXPORT int CubaysModMain(const CuHost* host)
         g_eventToken = H->subscribe(H, &onHostEvent, nullptr);
     }
 
+    if (CU_HOST_HAS_FN(host, settingSubscribe) && CU_HOST_HAS_FN(host, settingUnsubscribe)) {
+        custom::figures::start(H, g_msgHwnd, isZhUi());
+        g_settingToken = H->settingSubscribe(H, &onSettingChanged, nullptr);
+    }
+
     // Delete / Replace and the live preview come with the colour services (they start all or nothing), so both
     // are always on once Custom runs.
-    H->log(H, CU_LOG_INFO, "custom 1.2.0 ready (editSlot=%d preview=%d)", kUndoAndRemapReady ? 1 : 0, 1);
+    H->log(H, CU_LOG_INFO, "custom 1.2.1 ready (editSlot=%d preview=%d)", kUndoAndRemapReady ? 1 : 0, 1);
     return 0;
 }
 
@@ -1926,6 +1948,7 @@ extern "C" CU_EXPORT void CubaysModExit(void)
 {
     g_exiting = true;
     g_unloaded = true;
+    custom::figures::stop();
     if (g_msgHwnd) {
         if (g_pollRunning) {
             KillTimer(g_msgHwnd, kPollTimerId);

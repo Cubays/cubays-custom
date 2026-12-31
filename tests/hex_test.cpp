@@ -10,6 +10,7 @@ void runPopupRulesTests();
 void runPaletteRulesTests();
 void runStartColorTests();
 void runPreviewRulesTests();
+void runFigureRulesTests();
 
 namespace {
 
@@ -603,6 +604,7 @@ int main()
     runPaletteRulesTests();
     runStartColorTests();
     runPreviewRulesTests();
+    runFigureRulesTests();
 
     std::printf("custom-selftest: %d passed, %d failed (%d test functions)\n",
                 selftest::g_pass, selftest::g_fail, selftest::g_tests);

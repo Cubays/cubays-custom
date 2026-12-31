@@ -1,15 +1,38 @@
 {
   "id": "custom",
   "name": "Custom",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "repo": "Cubays/cubays-custom",
-  "minCubays": "1.2.0",
+  "minCubays": "1.3.0",
   "author": "Cubays",
   "description": {
-    "en": "Embeds Cubase's colour picker, live preview, hex input, and custom-slot delete/replace into colour popups.",
-    "zh": "在颜色弹窗中嵌入 Cubase 自带取色器、实时颜色预览、Hex 输入框以及自定义色块的删除/替换功能。"
+    "en": "Extends Cubase's colour popups with a picker, live preview and hex input, and shows your own picture behind the events.",
+    "zh": "在颜色弹窗中加入取色器、实时预览、Hex 输入和自定义色块的删除/替换，并可在事件后面显示你自己的图片。"
   },
   "cubase": [],
   "dll": "custom.dll",
-  "skin": ["skin/custom.xml"]
+  "skin": ["skin/custom.xml"],
+  "settings": [
+    { "key": "figureImport", "type": "button",
+      "label": { "en": "Import Picture…", "zh": "导入图片…" },
+      "hint": { "en": "Transparent PNG or WebP", "zh": "透明背景的 PNG 或 WebP" } },
+    { "key": "figureRemove", "type": "button",
+      "label": { "en": "Remove Picture…", "zh": "移除图片…" } },
+    { "key": "figureProject", "type": "bool", "default": true,
+      "label": { "en": "Show in Project window", "zh": "在工程窗口中显示" } },
+    { "key": "figureKeyEditor", "type": "bool", "default": true,
+      "label": { "en": "Show in Key Editor", "zh": "在钢琴卷帘窗中显示" } },
+    { "key": "figureOpacity", "type": "int", "default": 50, "min": 5, "max": 100, "units": "%",
+      "label": { "en": "Opacity", "zh": "不透明度" },
+      "hint": { "en": "All pictures", "zh": "所有图片" } },
+    { "key": "figureSize", "type": "int", "default": 80, "min": 10, "max": 100, "units": "%",
+      "label": { "en": "Size", "zh": "大小" } },
+    { "key": "figureRight", "type": "int", "default": 0, "min": 0, "max": 100, "units": "%",
+      "label": { "en": "Right margin", "zh": "右边距" } },
+    { "key": "figureBottom", "type": "int", "default": 0, "min": 0, "max": 100, "units": "%",
+      "label": { "en": "Bottom margin", "zh": "下边距" } },
+    { "key": "figure", "type": "choice", "liveOptions": true,
+      "label": { "en": "Picture", "zh": "图片" },
+      "empty": { "en": "No pictures", "zh": "没有图片" } }
+  ]
 }

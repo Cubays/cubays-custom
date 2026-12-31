@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Custom - a colour picker with live preview in Cubase's colour popups</title>
-<meta name="description" content="Custom puts Cubase's own colour picker, a Hex field and OK / Cancel into its colour popups, previews the colour live on tracks and events, and lets you replace or delete the colours you added.">
+<meta name="description" content="Custom puts Cubase's own colour picker, a Hex field and OK / Cancel into its colour popups, previews the colour live on tracks and events, lets you replace or delete the colours you added, and shows your own picture behind the events.">
 <meta property="og:title" content="Custom - a colour picker with live preview in Cubase's colour popups">
 <meta property="og:description" content="Drag the picker and tracks and events recolour live; Cancel puts everything back. Replace or delete a custom colour in place.">
 <meta property="og:image" content="https://cubays.github.io/cubays-custom/media/pick-poster.webp">
@@ -145,6 +145,8 @@ footer p{max-width:80ch}
 .handy{column-gap:28px;row-gap:0;grid-template-rows:auto auto auto auto}
 .handy .block{display:grid;grid-template-rows:subgrid;grid-row:span 4;min-width:0;align-content:start}
 .menu-card.wide img{max-width:560px}
+.menu-card.full{justify-self:stretch}
+.menu-card.full img{max-width:100%}
 .note-frame{min-height:200px;align-self:stretch;background:#0c0d0f;border:1px solid var(--line);border-radius:var(--r);display:grid;place-content:center;gap:10px;padding:18px;text-align:center}
 .note-frame .entry{font:600 clamp(15px,2.2vw,22px) var(--mono);color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px 16px;overflow-wrap:anywhere}
 .note-frame .entry em{font-style:normal;color:var(--accent)}
@@ -182,7 +184,7 @@ code{font:13px var(--mono);background:var(--panel2);border:1px solid var(--line)
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#top">Custom</a><span class="ver">1.2.0</span>
+    <a class="brand" href="#top">Custom</a><span class="ver">1.2.1</span>
     <span class="spacer"></span>
     <a class="toplink hide-s" href="https://github.com/Cubays/cubays-custom#readme">README</a>
   </div>
@@ -196,14 +198,14 @@ code{font:13px var(--mono);background:var(--panel2);border:1px solid var(--line)
     <div>
       <h1>Pick any colour, see it before you commit.</h1>
       <p class="lead">
-        Custom puts Cubase's own colour picker, a Hex field and OK / Cancel beside the swatches of its colour popups. Drag the picker and the selected tracks and events recolour live; Cancel puts every one back exactly. Colours you added can be replaced or deleted in place.
+        Custom puts Cubase's own colour picker, a Hex field and OK / Cancel beside the swatches of its colour popups. Drag the picker and the selected tracks and events recolour live; Cancel puts every one back exactly. Colours you added can be replaced or deleted in place. And a picture of your own can stand behind your events and notes.
       </p>
       <div class="cta">
         <a class="btn" href="#switch-on">How to switch it on</a>
         <a class="btn ghost" href="#get">Get Custom</a>
       </div>
       <div class="chips" aria-hidden="false">
-        <span class="chip">Cubase 16.0.10</span><span class="chip">Cubays mod</span><span class="chip">Four colour popups</span>
+        <span class="chip">Cubase 16.0.10</span><span class="chip">Cubays mod</span><span class="chip">Four colour popups</span><span class="chip">Your own picture</span>
       </div>
     </div>
     <figure class="demo paused" data-clip="pick" id="hero-demo">
@@ -238,7 +240,7 @@ code{font:13px var(--mono);background:var(--panel2);border:1px solid var(--line)
       </ol>
     </div>
     <figure class="media menu-card wide">
-      <img src="media/settings-card.webp" width="752" height="400" loading="lazy" alt="The Custom card on Cubase's Settings, Mods page, expanded: version 1.0.0, a reload button and a power switch, its description, the Auto update switch, the Introduction button, the Changelog switch and Choose version.">
+      <img src="media/settings-card.webp" width="750" height="216" loading="lazy" alt="Part of the Custom card on Cubase's Settings, Mods page: its description, the Auto update switch, the ID and the Introduction button.">
       <figcaption class="cap">The Custom card in <span class="path">Settings &gt; Mods</span> once it is running, with its Introduction button.</figcaption>
     </figure>
   </div>
@@ -352,12 +354,64 @@ code{font:13px var(--mono);background:var(--panel2);border:1px solid var(--line)
   </div>
 </section>
 
-<!-- 6. settings and limits -->
+<!-- 6. your own picture -->
+<section id="picture">
+  <div class="wrap">
+    <p class="kicker">9–10 · A picture behind the events</p>
+    <h2>Your picture, behind the work</h2>
+    <div class="split">
+      <div class="text">
+        <h3>9 · Behind events and notes</h3>
+        <p>Import a transparent picture, such as a standing character: it sits at the lower right of the <span class="path">Project window</span> and the <span class="path">Key Editor</span>, behind events and notes, in front of the background and the grid. It stays where it is while you scroll, zoom or play, never takes a click, and is not saved in the project.</p>
+        <p>The one in these pictures is Cuby, the Cubays mascot. As a standing character he is a little short; being a cube, he does not mind.</p>
+        <div class="chips"><span class="chip key">transparent PNG or WebP</span><span class="chip">on screen only</span></div>
+      </div>
+      <div class="media">
+        <figure class="demo paused" data-clip="figure">
+          <div class="frame">
+            <video muted loop playsinline preload="none" poster="media/figure-poster.webp" aria-label="Recording of the Cubase Project window: the events scroll and zoom while Cuby, a pixel cube, stays at the lower right behind them."><source src="media/figure.mp4" type="video/mp4"></video>
+            <button class="bigplay" type="button" aria-label="Play"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.5v15l13-7.5z"/></svg></button>
+          </div>
+        </figure>
+      </div>
+    </div>
+    <div class="split flip" style="margin-top:44px">
+      <div class="text">
+        <h3>10 · Keep several, set each one</h3>
+        <p>Under <span class="path">Settings &gt; Mods &gt; Custom</span>, <span class="path">Import Picture…</span> adds a picture and a click under <span class="path">Picture</span> switches to it. Each picture keeps its own size and place; the opacity is for all of them; the Project window and the Key Editor each have their own switch.</p>
+        <figure class="menu-card wide" style="margin-top:16px">
+          <img src="media/picture-settings.webp" width="744" height="456" loading="lazy" alt="The picture settings of Custom: Import Picture, Remove Picture, Show in Project window, Show in Key Editor, Opacity, Size, Right margin, Bottom margin, and the list of pictures with cuby and cuby-nap.">
+          <figcaption class="cap">The picture settings on Custom's card.</figcaption>
+        </figure>
+      </div>
+      <div class="media">
+        <figure class="menu-card full">
+          <img src="media/keyeditor.webp" width="900" height="488" loading="lazy" alt="The Key Editor with Cuby half transparent at the lower right, behind the notes and above the grid.">
+          <figcaption class="cap">In the Key Editor, behind the notes.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 7. settings and limits -->
 <section id="settings">
   <div class="wrap">
     <p class="kicker">Settings and limits</p>
-    <h2>Nothing to configure, and what it does not do</h2>
-    <p class="sub">Custom has no settings. Switch it on or off with the power button on its card in <span class="path">Settings &gt; Mods</span>.</p>
+    <h2>What you can change, and what it does not do</h2>
+    <p class="sub">The colour popups need no settings. The settings in <span class="path">Settings &gt; Mods &gt; Custom</span> are for the picture; nothing is shown until you import one.</p>
+    <table class="tbl">
+      <thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td>Show in Project window</td><td class="def">on</td><td>Shows the chosen picture behind the events.</td></tr>
+        <tr><td>Show in Key Editor</td><td class="def">on</td><td>Shows it behind the notes, in the Lower Zone and in its own window.</td></tr>
+        <tr><td>Opacity</td><td class="def">50 %</td><td>For all pictures.</td></tr>
+        <tr><td>Size</td><td class="def">80 %</td><td>Height of the chosen picture, as a share of the visible area.</td></tr>
+        <tr><td>Right margin</td><td class="def">0 %</td><td>0 = at the right edge, 100 = at the left edge.</td></tr>
+        <tr><td>Bottom margin</td><td class="def">0 %</td><td>0 = at the bottom, 100 = at the top.</td></tr>
+        <tr><td>Picture</td><td class="def">first</td><td>Which picture is shown.</td></tr>
+      </tbody>
+    </table>
     <ul class="nots">
       <li>Chord tracks and Time Scale tracks ignore the live preview and stay in their default colour while you drag; the colour applies normally on OK.</li>
       <li>A preview shows only while you work in the popup. After a click elsewhere, a key command or a switch to another app, a change made in the popup (for example with the mouse wheel) previews again only after you click or type in it. OK applies it either way.</li>
@@ -365,12 +419,13 @@ code{font:13px var(--mono);background:var(--panel2);border:1px solid var(--line)
       <li>A Cubase auto-save that runs while a preview is showing can write the preview colours into its backup file. The project file itself is saved only after the preview is restored.</li>
       <li>Only <code>#RRGGBB</code> and <code>RRGGBB</code> are accepted in Hex; <code>#RGB</code> and <code>#AARRGGBB</code> are rejected.</li>
       <li>Appending a new slot with OK cannot be undone, as with Cubase's own <code>+</code> button in Project Colors Setup. Reusing an existing slot can.</li>
+      <li>A picture is not shown in the other MIDI editors, and an open In-Place Editor covers it. A large picture over many events makes scrolling less smooth; a smaller size helps.</li>
       <li>Standalone colour pickers, Project Colors Setup, the Logical Editor colour filter and the Score, SoundSlot and Note Expression colour sets are not changed. The README lists the rest of the limits.</li>
     </ul>
   </div>
 </section>
 
-<!-- 7. get it -->
+<!-- 8. get it -->
 <section id="get" class="get">
   <div class="wrap">
     <h2>Get Custom</h2>
@@ -379,7 +434,7 @@ code{font:13px var(--mono);background:var(--panel2);border:1px solid var(--line)
       <a class="btn" href="https://github.com/Cubays/cubays-custom/releases/latest">Download the zip</a>
       <a class="btn ghost" href="https://github.com/Cubays/cubays-custom#readme">Read the README</a>
     </div>
-    <p class="req">Needs Cubase 16.0.10 (licensed) and Cubays 1.2.0 or later. Found a problem? <a href="https://github.com/Cubays/cubays-custom/issues">Open an issue</a>.</p>
+    <p class="req">Needs Cubase 16.0.10 (licensed) and Cubays 1.3.0 or later. Found a problem? <a href="https://github.com/Cubays/cubays-custom/issues">Open an issue</a>.</p>
   </div>
 </section>
 
@@ -387,7 +442,8 @@ code{font:13px var(--mono);background:var(--panel2);border:1px solid var(--line)
   <div class="wrap">
     <details>
       <summary>About the pictures</summary>
-      <p>All recordings and pictures are screen captures of Cubase 16.0.5 with Custom 1.0.0 running, in the English interface, on a throwaway project with plain track names. The recordings show the arrange area and the popup; the first two use the popup of the toolbar colour button, the last two the track colour popup of a track. The picture on the left of the before and after comparison is the same popup with Custom switched off on its card; Custom reloads without a restart, so both come from one session, and the empty space beside the narrow stock popup is filled with the panel colour. The picture of the Settings card is cut to the Custom card, scrolled so the Introduction button shows. The mouse pointer, the click rings and the key labels were drawn onto the recordings afterwards, from the steps that drove each take; they match what happened on screen but Cubase itself does not show them. Each clip returns to its starting state at the end by using Undo or Cancel, and fades back into its first frame. In the first clip, OK picks a colour that already exists in the project's palette, so that take leaves the palette as it was. Typing in Hex is not recorded; the text above describes it.</p>
+      <p>The recordings and pictures for points 1 to 8 are screen captures of Cubase 16.0.5 with Custom 1.0.0 running, in the English interface, on a throwaway project with plain track names. The recordings show the arrange area and the popup; the first two use the popup of the toolbar colour button, the last two the track colour popup of a track. The picture on the left of the before and after comparison is the same popup with Custom switched off on its card; Custom reloads without a restart, so both come from one session, and the empty space beside the narrow stock popup is filled with the panel colour. The mouse pointer, the click rings and the key labels were drawn onto the recordings afterwards, from the steps that drove each take; they match what happened on screen but Cubase itself does not show them. Each clip returns to its starting state at the end by using Undo or Cancel, and fades back into its first frame. In the first clip, OK picks a colour that already exists in the project's palette, so that take leaves the palette as it was. Typing in Hex is not recorded; the text above describes it.</p>
+      <p>The pictures for points 9 and 10, and the Settings card, come from Cubase 16.0.10 with Custom 1.2.1; the cards are cut to their part of the page (the card at the top without the rows between its ID and its Introduction button). The clip of the Project window is put together from screen captures taken after each step; the pointer and the labels are drawn on. Cuby is our own pixel art, imported like any other picture.</p>
     </details>
   </div>
 </section>
@@ -407,6 +463,10 @@ code{font:13px var(--mono);background:var(--panel2);border:1px solid var(--line)
 
   /* ---------- clips: cue points (seconds, caption) ---------- */
   var CLIPS={
+    figure:{src:"media/figure.mp4",poster:"media/figure-poster.webp",cues:[
+      [0,"Behind the events: the orange one hides Cuby's antenna"],
+      [3,"Scroll: the events move on, the picture stays"],
+      [6.2,"Zoom changes the events, not the picture"]]},
     pick:{src:"media/pick.mp4",poster:"media/pick-poster.webp",cues:[
       [0,"The Colorize popup is open on the selected track MIDI 02"],
       [0.8,"Drag the hue bar: the track and its part recolour while you drag, and Hex follows"],
